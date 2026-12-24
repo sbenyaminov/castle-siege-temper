@@ -1,0 +1,42 @@
+{
+  "shots": {
+    "shots": 20000,
+    "equal": 20000,
+    "hits": 3084,
+    "captured": 1511,
+    "dragonBlocks": 245,
+    "barricades": 241,
+    "byEffect": [
+      3286,
+      3392,
+      3289,
+      3319,
+      3363,
+      3351
+    ],
+    "byWeapon": [
+      5077,
+      4996,
+      5030,
+      4897
+    ]
+  },
+  "shotParity": "20000/20000",
+  "transitions": {
+    "transitions": 35827,
+    "equal": 35827,
+    "starts": 1000,
+    "humanShots": 26627,
+    "aiShots": 5940,
+    "timeouts": 2260,
+    "matchesFinished": 986,
+    "fieldsCompared": 1335440,
+    "hazardsRebuilt": 12615
+  },
+  "transitionParity": "35827/35827",
+  "wallMs": {
+    "shots": 1874,
+    "transitions": 8934
+  },
+  "mismatches": []
+}
