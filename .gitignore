@@ -1,0 +1,11 @@
+# build + run output (rebuildable)
+.admit/
+.build-noble/
+.logs-setup/
+.smoke*
+.run/
+target/
+node_modules/
+dist/
+vendor/temper/target/
+*.log

@@ -1,0 +1,155 @@
+{
+  "clock_start_ms": 1798000000000,
+  "seed": 1,
+  "grants": [
+    {
+      "subject": "subject-ann",
+      "role": "owner"
+    }
+  ],
+  "moves": [
+    {
+      "action": "open_room",
+      "record": "GameRoom('r1')",
+      "input": {
+        "name": "Ann",
+        "lobby": "global",
+        "board": "global"
+      },
+      "principal": {
+        "subject": "subject-ann"
+      },
+      "at_ms": 1798000001000
+    },
+    {
+      "action": "join",
+      "record": "GameRoom('r1')",
+      "input": {
+        "name": "Bob"
+      },
+      "principal": {
+        "subject": "subject-bob"
+      },
+      "at_ms": 1798000002000
+    },
+    {
+      "action": "join",
+      "record": "GameRoom('r1')",
+      "input": {
+        "name": "Bob again"
+      },
+      "principal": {
+        "subject": "subject-bob"
+      },
+      "at_ms": 1798000002500
+    },
+    {
+      "action": "set_team_name",
+      "record": "GameRoom('r1')",
+      "input": {
+        "name": "Red Dragons"
+      },
+      "principal": {
+        "subject": "subject-ann"
+      },
+      "at_ms": 1798000003000
+    },
+    {
+      "action": "set_ready",
+      "record": "GameRoom('r1')",
+      "input": {
+        "ready": true
+      },
+      "principal": {
+        "subject": "subject-ann"
+      },
+      "at_ms": 1798000004000
+    },
+    {
+      "action": "start_game",
+      "record": "GameRoom('r1')",
+      "input": {},
+      "principal": {
+        "subject": "subject-ann"
+      },
+      "at_ms": 1798000004500
+    },
+    {
+      "action": "set_ready",
+      "record": "GameRoom('r1')",
+      "input": {
+        "ready": true
+      },
+      "principal": {
+        "subject": "subject-bob"
+      },
+      "at_ms": 1798000005000
+    },
+    {
+      "action": "start_game",
+      "record": "GameRoom('r1')",
+      "input": {},
+      "principal": {
+        "subject": "subject-bob"
+      },
+      "at_ms": 1798000005500
+    },
+    {
+      "action": "start_game",
+      "record": "GameRoom('r1')",
+      "input": {},
+      "principal": {
+        "subject": "subject-ann"
+      },
+      "at_ms": 1798000006000
+    },
+    {
+      "action": "shoot",
+      "record": "GameRoom('r1')",
+      "input": {
+        "weapon": "BallistaArrow",
+        "angle_milli": 45000,
+        "power_milli": 700
+      },
+      "principal": {
+        "subject": "subject-ann"
+      },
+      "at_ms": 1798000007000
+    },
+    {
+      "action": "disconnect",
+      "record": "GameRoom('r1')",
+      "input": {},
+      "principal": {
+        "subject": "subject-bob"
+      },
+      "at_ms": 1798000008000
+    },
+    {
+      "action": "connect",
+      "record": "GameRoom('r1')",
+      "input": {},
+      "principal": {
+        "subject": "subject-bob"
+      },
+      "at_ms": 1798000009000
+    },
+    {
+      "action": "leave",
+      "record": "GameRoom('r1')",
+      "input": {},
+      "principal": {
+        "subject": "subject-bob"
+      },
+      "at_ms": 1798000010000
+    }
+  ],
+  "run_until_ms": 1798001200000,
+  "oracles": {},
+  "limits": {
+    "steps": 5000,
+    "oracle_cost": 0
+  },
+  "bundle_hash": "67e0981eaecafd13c897c71e1a56bd0885ffa538e089c8834442e590037a81f8",
+  "bundle": "/workspace/castle-siege-temper/.admit/castle/store/67e0981eaecafd13c897c71e1a56bd0885ffa538e089c8834442e590037a81f8"
+}
