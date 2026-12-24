@@ -13,8 +13,10 @@ pub struct PresenceMoves {
     pub on_disconnect: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Config {
+    /// optional generic relay rules (see rules.rs)
+    pub rules: crate::rules::Rules,
     pub listen: String,
     pub temper: String,
     /// readable app name (the URL's {app}) -> Temper app id
@@ -38,8 +40,13 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn trim_for(&self, app: &str, mv: &str) -> Option<(String, usize)> {
+        self.rules.trim.get(&format!("{app}/{mv}")).cloned()
+    }
+
     pub fn parse(args: &[String]) -> Result<Config, String> {
         let mut c = Config {
+            rules: crate::rules::Rules::default(),
             listen: "127.0.0.1:8790".into(),
             temper: String::new(),
             apps: HashMap::new(),
@@ -85,6 +92,48 @@ impl Config {
                 "--ephemeral-min-ms" => c.ephemeral_min_ms = value.parse().map_err(|_| "--ephemeral-min-ms: a number")?,
                 "--keepalive-ms" => c.keepalive_ms = value.parse().map_err(|_| "--keepalive-ms: a number")?,
                 "--guest-ttl-secs" => c.guest_ttl_secs = value.parse().map_err(|_| "--guest-ttl-secs: a number")?,
+                "--aim-rule" => {
+                    let (k, v) = pair(&value)?;
+                    let p: Vec<String> = v.split(',').map(str::to_string).collect();
+                    if p.len() != 9 {
+                        return Err("--aim-rule wants app/Record=channel,status_field,active,shooter,turn_team,players_team,hide_a,hide_b,team_a_value".into());
+                    }
+                    c.rules.aim.insert(k, crate::rules::AimRule {
+                        channel: p[0].clone(), status_field: p[1].clone(), active: p[2].clone(), shooter_field: p[3].clone(),
+                        turn_team_field: p[4].clone(), players_team_field: p[5].clone(), hide_a_field: p[6].clone(),
+                        hide_b_field: p[7].clone(), team_a_value: p[8].clone(),
+                    });
+                }
+                "--closed-rule" => {
+                    let (k, v) = pair(&value)?;
+                    let (field, val) = v.split_once(',').map(|(a, b)| (a.to_string(), b.to_string())).ok_or("--closed-rule wants app/Record=field,value")?;
+                    c.rules.closed.insert(k, crate::rules::ClosedRule { field, value: val });
+                }
+                "--replace" => {
+                    c.rules.replace.insert(value);
+                }
+                "--trim-text" => {
+                    let (k, v) = pair(&value)?;
+                    let (field, max) = v.split_once(',').map(|(a, b)| (a.to_string(), b.to_string())).ok_or("--trim-text wants app/move=field,max")?;
+                    c.rules.trim.insert(k, (field, max.parse().map_err(|_| "--trim-text: max must be a number")?));
+                }
+                "--leaderboard" => {
+                    let (path, v) = pair(&value)?;
+                    let p: Vec<&str> = v.split(',').collect();
+                    let src: Vec<&str> = p.first().map(|s| s.split('/').collect()).unwrap_or_default();
+                    if p.len() != 5 || src.len() != 3 {
+                        return Err("--leaderboard wants /path=app/Record/id,games,wins,score,names".into());
+                    }
+                    c.rules.leaderboards.insert(path, crate::rules::Leaderboard {
+                        app: src[0].into(), record: src[1].into(), id: src[2].into(),
+                        games: p[1].into(), wins: p[2].into(), score: p[3].into(), names: p[4].into(),
+                    });
+                }
+                "--learn" => {
+                    let (k, v) = pair(&value)?;
+                    let list = v.split(',').map(|m| m.split_once(':').map(|(a, b)| (a.to_string(), b.to_string())).ok_or("--learn wants app/Record=move:owner|field,...")).collect::<Result<Vec<_>, _>>()?;
+                    c.rules.learn.insert(k, list);
+                }
                 other => return Err(format!("unknown option {other}")),
             }
             i += 2;

@@ -17,6 +17,7 @@ export const CLOSE_UNAUTHORIZED = 4401;
 export const CLOSE_REPLACED = 4409;
 export const CLOSE_ROOM_GONE = 4410;
 export const AIM_THROTTLE_MS = 40;
+const TERMINAL_CLOSE_CODES = new Set([CLOSE_UNAUTHORIZED, CLOSE_REPLACED, CLOSE_ROOM_GONE]);
 export class TokenError extends Error {
   constructor(readonly status: number) {
     super("token " + status);
@@ -145,7 +146,8 @@ export function toMove(c: Exclude<ClientCommand, { type: "AUTH" | "AIM" }>): { m
   switch (c.type) {
     case "JOIN_TEAM": return { move: "join_team", input: { team: t(c.team) } };
     case "SET_READY": return { move: "set_ready", input: { ready: c.ready } };
-    case "set_team_name": return { move: "set_team_name", input: { name: c.name } };
+    // Trimmed here and capped by the gateway at 24 characters (the old reducer trimmed and refused > 24).
+    case "set_team_name": return { move: "set_team_name", input: { name: c.name.trim() } };
     case "return_to_lobby": return { move: "return_to_lobby", input: {} };
     case "set_match_config": {
       // Opt[...] inputs: Some(x) is written x, None is the key left out.
@@ -275,10 +277,12 @@ export class GameConnection<K extends "game" | "lobby"> {
     const ws = new WebSocket(proto + "//" + location.host + "/apps/" + APP + "/ws/" + record + "/" + encodeURIComponent(this.roomId) + "?token=" + encodeURIComponent(token) + since);
     this.ws = ws;
     ws.onmessage = (ev) => { if (typeof ev.data === "string") this.onFrame(ev.data); };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (this.ws !== ws) return;
       this.ws = null;
-      if (!this.closedByUser) this.reconnectLater();
+      // 4409 (opened elsewhere), 4410 (room closed) and 4401 are terminal, as in the old client.
+      if (this.closedByUser || TERMINAL_CLOSE_CODES.has(ev.code)) this.setStatus("closed");
+      else this.reconnectLater();
     };
   }
 

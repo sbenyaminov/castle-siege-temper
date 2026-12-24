@@ -114,7 +114,13 @@ echo "app:     castle-siege = $app (bundle deployed)"
 [ -n "$GATEWAY_PORT" ] || GATEWAY_PORT=$(free_port 18790)
 spawn "$gateway" serve --listen "127.0.0.1:$GATEWAY_PORT" --temper "$url" --app "castle-siege=$app" --ui "castle-siege=$ui" \
     --issuer "$site" --audience records --kid k1 --key "$keys/site.pem" \
-    --presence castle-siege/GameRoom=connect,disconnect >"$out/gateway.log" 2>&1
+    --presence castle-siege/GameRoom=connect,disconnect \
+    --aim-rule castle-siege/GameRoom=AIM,status,ActiveTurn,shooter,turn_team,p_team,mist_a_left,mist_b_left,TeamA \
+    --closed-rule castle-siege/GameRoom=status,Closed --replace castle-siege/GameRoom \
+    --trim-text castle-siege/set_team_name=name,24 \
+    --leaderboard /api/games/leaderboard=castle-siege/Leaderboard/global,matches,wins,damage,p_name \
+    --leaderboard /apps/castle-siege/api/leaderboard=castle-siege/Leaderboard/global,matches,wins,damage,p_name \
+    --learn castle-siege/GameRoom=open_room:owner,join:p_name >"$out/gateway.log" 2>&1
 for _ in $(seq 1 100); do grep -q 'listening on' "$out/gateway.log" && break; sleep 0.1; done
 grep -q 'listening on' "$out/gateway.log" || { echo "the gateway did not come up"; cat "$out/gateway.log"; stop; exit 1; }
 gw=http://127.0.0.1:$GATEWAY_PORT

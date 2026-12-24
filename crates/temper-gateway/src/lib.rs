@@ -15,11 +15,13 @@
 
 pub mod config;
 pub mod hub;
+pub mod rules;
 pub mod temper;
 pub mod token;
 pub mod ui;
 pub mod ws;
 
+use axum::extract::{Query, State};
 use axum::routing::{get, post};
 use axum::Router;
 use std::sync::Arc;
@@ -33,9 +35,38 @@ pub struct Gateway {
     pub issuer: token::Issuer,
     pub hubs: hub::Hubs,
     pub presence: hub::Presence,
+    pub sockets: hub::Sockets,
+    pub identities: hub::Identities,
 }
 
 pub type Shared = Arc<Gateway>;
+
+/// GET /api/games/leaderboard: the path the reused lobby UI already calls (configured with --leaderboard).
+async fn leaderboard_alias(State(gw): State<Shared>, Query(q): Query<std::collections::HashMap<String, String>>) -> axum::response::Response {
+    leaderboard(&gw, "/api/games/leaderboard", q.get("slug").cloned()).await
+}
+
+/// Any other configured --leaderboard path, e.g. /apps/castle-siege/api/leaderboard.
+async fn leaderboard_fallback(State(gw): State<Shared>, req: axum::extract::Request) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if req.method() == axum::http::Method::GET && gw.config.rules.leaderboards.contains_key(req.uri().path()) {
+        let slug = req.uri().query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("slug=").map(str::to_string)));
+        return leaderboard(&gw, req.uri().path(), slug).await;
+    }
+    (axum::http::StatusCode::NOT_FOUND, "not found").into_response()
+}
+
+async fn leaderboard(gw: &Shared, path: &str, slug: Option<String>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let Some(lb) = gw.config.rules.leaderboards.get(path) else { return (axum::http::StatusCode::NOT_FOUND, "not found").into_response() };
+    let Some(app_id) = gw.config.apps.get(&lb.app) else { return (axum::http::StatusCode::NOT_FOUND, "no such app").into_response() };
+    let Some(token) = gw.hubs.reader_token(gw) else { return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "no reader").into_response() };
+    // Nobody has finished a match yet: the record does not exist, and the board is simply empty.
+    match gw.temper.read(&token, app_id, &lb.record, &lb.id, None, std::time::Duration::from_secs(10)).await {
+        Ok(snap) => axum::Json(rules::leaderboard_json(lb, &gw.config.rules, &slug.unwrap_or_else(|| lb.app.clone()), &snap.body)).into_response(),
+        Err(e) => (axum::http::StatusCode::BAD_GATEWAY, e).into_response(),
+    }
+}
 
 pub fn router(gateway: Shared) -> Router {
     Router::new()
@@ -45,5 +76,7 @@ pub fn router(gateway: Shared) -> Router {
         .route("/apps/{app}/ui", get(ui::index_redirect))
         .route("/apps/{app}/ui/", get(ui::serve_root))
         .route("/apps/{app}/ui/{*path}", get(ui::serve))
+        .route("/api/games/leaderboard", get(leaderboard_alias))
+        .fallback(leaderboard_fallback)
         .with_state(gateway)
 }

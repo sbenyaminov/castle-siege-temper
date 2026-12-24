@@ -71,6 +71,8 @@ async fn serve(args: &[String]) -> i32 {
         issuer,
         hubs: hub::Hubs::default(),
         presence: hub::Presence::default(),
+        sockets: hub::Sockets::default(),
+        identities: hub::Identities::default(),
     });
     println!("temper-gateway listening on {addr}");
     let shutdown = async {

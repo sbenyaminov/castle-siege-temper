@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RecordKey {
@@ -27,6 +27,16 @@ pub struct RecordKey {
 pub struct Frame {
     pub from: Option<u64>,
     pub text: Arc<str>,
+    /// Some(player ids) when only these players may receive the frame (a private aim relay); None = everyone.
+    pub only: Option<Arc<Vec<String>>>,
+    /// Some(close code) asks every socket whose own record is this hub's record to close with that code.
+    pub close: Option<u16>,
+}
+
+impl Frame {
+    pub fn plain(from: Option<u64>, text: Arc<str>) -> Frame {
+        Frame { from, text, only: None, close: None }
+    }
 }
 
 pub struct Hub {
@@ -34,6 +44,51 @@ pub struct Hub {
     pub tx: broadcast::Sender<Frame>,
     pub latest: Mutex<Option<Snapshot>>,
     subscribers: AtomicUsize,
+}
+
+/// Live sockets by (their own record, subject), so a newer socket of the same player can replace the older one (4409).
+#[derive(Default)]
+pub struct Sockets {
+    live: Mutex<HashMap<(RecordKey, String), Vec<(u64, mpsc::UnboundedSender<u16>)>>>,
+}
+
+impl Sockets {
+    /// Registers a socket; returns the closers of this player's older sockets on the same record.
+    pub fn opened(&self, key: &RecordKey, subject: &str, id: u64, closer: mpsc::UnboundedSender<u16>) -> Vec<mpsc::UnboundedSender<u16>> {
+        let mut m = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let v = m.entry((key.clone(), subject.to_string())).or_default();
+        let old = v.iter().map(|(_, c)| c.clone()).collect();
+        v.push((id, closer));
+        old
+    }
+    pub fn closed(&self, key: &RecordKey, subject: &str, id: u64) {
+        let mut m = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let k = (key.clone(), subject.to_string());
+        if let Some(v) = m.get_mut(&k) {
+            v.retain(|(i, _)| *i != id);
+            if v.is_empty() {
+                m.remove(&k);
+            }
+        }
+    }
+}
+
+/// (app, credential subject) -> the player id Temper stores for that person (a pseudonym the gateway cannot compute).
+/// Learned from the player's own moves; used to check who may relay or receive aim frames.
+#[derive(Default)]
+pub struct Identities {
+    map: Mutex<HashMap<(String, String), String>>,
+}
+
+impl Identities {
+    pub fn learn(&self, app: &str, subject: &str, player: &str) {
+        if !player.is_empty() {
+            self.map.lock().unwrap_or_else(|e| e.into_inner()).insert((app.to_string(), subject.to_string()), player.to_string());
+        }
+    }
+    pub fn player(&self, app: &str, subject: &str) -> Option<String> {
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).get(&(app.to_string(), subject.to_string())).cloned()
+    }
 }
 
 #[derive(Default)]
@@ -150,8 +205,13 @@ async fn watch(gw: Shared, hub: Arc<Hub>) {
             Ok(snap) if snap.position > last => {
                 last = snap.position;
                 let frame = snapshot_frame(&hub.key, &snap, "commit");
+                gw.config.rules.observe(&hub.key, &snap.body);
+                let closed = gw.config.rules.closed_code(&hub.key, &snap.body);
                 *hub.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap);
-                let _ = hub.tx.send(Frame { from: None, text: frame });
+                let _ = hub.tx.send(Frame::plain(None, frame));
+                if let Some(code) = closed {
+                    let _ = hub.tx.send(Frame { from: None, text: Arc::from(""), only: None, close: Some(code) });
+                }
             }
             // An absent record (or a read that came back early): look again shortly.
             Ok(_) => tokio::time::sleep(Duration::from_millis(150)).await,
