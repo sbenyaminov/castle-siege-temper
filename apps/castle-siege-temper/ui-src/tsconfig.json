@@ -1,0 +1,38 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "types": [
+      "vite/client"
+    ],
+    "paths": {
+      "@/lib/games/ws-client": [
+        "./src/temper/ws-client.ts"
+      ],
+      "next/link": [
+        "./src/temper/next-link.tsx"
+      ],
+      "next/navigation": [
+        "./src/temper/next-navigation.ts"
+      ],
+      "@/*": [
+        "./src/*"
+      ]
+    }
+  },
+  "include": [
+    "src/main.tsx",
+    "src/temper"
+  ]
+}

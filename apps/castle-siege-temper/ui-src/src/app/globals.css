@@ -1,0 +1,428 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #f5f5f7;
+  --bg-deep: #ececef;
+  --surface: #ffffff;
+  --surface-2: #fbfbfd;
+  --surface-glass: rgba(255, 255, 255, 0.72);
+  --surface-glass-strong: rgba(255, 255, 255, 0.86);
+  --fg: #1d1d1f;
+  --muted: #6e6e73;
+  --faint: #a1a1a6;
+  --line: rgba(0, 0, 0, 0.07);
+  --line-strong: rgba(0, 0, 0, 0.14);
+  --border-subtle: rgba(0, 0, 0, 0.06);
+  --edge: rgba(255, 255, 255, 0.9);
+  --accent: #0071e3;
+  --accent-2: #2997ff;
+  --accent-hover: #0077ed;
+  --fill: rgba(0, 0, 0, 0.04);
+  --fill-hover: rgba(0, 0, 0, 0.07);
+  --shadow: 0 1px 1px rgba(0, 0, 0, 0.02), 0 2px 6px rgba(0, 0, 0, 0.03), 0 12px 40px -8px rgba(0, 0, 0, 0.08);
+  --shadow-elevated: 0 1px 1px rgba(0, 0, 0, 0.03), 0 8px 20px -6px rgba(0, 0, 0, 0.08), 0 30px 70px -20px rgba(0, 0, 0, 0.18);
+  --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 4px 12px rgba(0, 0, 0, 0.12);
+  --glow-1: rgba(0, 113, 227, 0.10);
+  --glow-2: rgba(160, 120, 255, 0.07);
+  --principal: #1d1d1f;
+  --interest: #d2d2d7;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #050506;
+    --bg-deep: #000000;
+    --surface: #141416;
+    --surface-2: #0d0d0f;
+    --surface-glass: rgba(22, 22, 25, 0.62);
+    --surface-glass-strong: rgba(26, 26, 30, 0.86);
+    --fg: #f5f5f7;
+    --muted: #8e8e93;
+    --faint: #5a5a5f;
+    --line: rgba(255, 255, 255, 0.08);
+    --line-strong: rgba(255, 255, 255, 0.18);
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --edge: rgba(255, 255, 255, 0.07);
+    --accent: #0a84ff;
+    --accent-2: #5eb0ff;
+    --accent-hover: #409cff;
+    --fill: rgba(255, 255, 255, 0.055);
+    --fill-hover: rgba(255, 255, 255, 0.09);
+    --shadow: 0 1px 1px rgba(0, 0, 0, 0.5), 0 12px 40px -10px rgba(0, 0, 0, 0.7);
+    --shadow-elevated: 0 1px 1px rgba(0, 0, 0, 0.6), 0 20px 50px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.02);
+    --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 14px rgba(0, 0, 0, 0.5);
+    --glow-1: rgba(10, 132, 255, 0.13);
+    --glow-2: rgba(140, 100, 255, 0.07);
+    --principal: #f5f5f7;
+    --interest: #3a3a3e;
+  }
+}
+
+/* Forced appearance (Settings → Light / Dark). No attribute = follow the system. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #050506;
+  --bg-deep: #000000;
+  --surface: #141416;
+  --surface-2: #0d0d0f;
+  --surface-glass: rgba(22, 22, 25, 0.62);
+  --surface-glass-strong: rgba(26, 26, 30, 0.86);
+  --fg: #f5f5f7;
+  --muted: #8e8e93;
+  --faint: #5a5a5f;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.18);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --edge: rgba(255, 255, 255, 0.07);
+  --accent: #0a84ff;
+  --accent-2: #5eb0ff;
+  --accent-hover: #409cff;
+  --fill: rgba(255, 255, 255, 0.055);
+  --fill-hover: rgba(255, 255, 255, 0.09);
+  --shadow: 0 1px 1px rgba(0, 0, 0, 0.5), 0 12px 40px -10px rgba(0, 0, 0, 0.7);
+  --shadow-elevated: 0 1px 1px rgba(0, 0, 0, 0.6), 0 20px 50px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.02);
+  --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 14px rgba(0, 0, 0, 0.5);
+  --glow-1: rgba(10, 132, 255, 0.13);
+  --glow-2: rgba(140, 100, 255, 0.07);
+  --principal: #f5f5f7;
+  --interest: #3a3a3e;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-fill: var(--fill);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+html {
+  background: var(--bg);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: hidden;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--fg);
+  overflow-x: hidden;
+  position: relative;
+}
+
+::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+.tnum, .tabular-nums { font-variant-numeric: tabular-nums; }
+
+/* ── Ambient studio lighting ───────────────────────── */
+.ambient {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+}
+.ambient::before,
+.ambient::after {
+  content: "";
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(80px);
+  will-change: transform;
+}
+.ambient::before {
+  width: 110vw; height: 60vh; left: -5vw; top: -38vh;
+  background: radial-gradient(closest-side, var(--glow-1), transparent);
+  animation: drift 22s var(--ease) infinite alternate;
+}
+.ambient::after {
+  width: 60vw; height: 50vh; right: -20vw; top: -20vh;
+  background: radial-gradient(closest-side, var(--glow-2), transparent);
+  animation: drift 28s var(--ease) infinite alternate-reverse;
+}
+.ambient-grain {
+  position: absolute; inset: 0;
+  background: linear-gradient(to bottom, transparent 0%, var(--bg) 85%);
+}
+@keyframes drift {
+  from { transform: translate3d(-3%, 0, 0) scale(1); }
+  to { transform: translate3d(3%, 4%, 0) scale(1.08); }
+}
+
+/* ── Surfaces ─────────────────────────────────────── */
+.card, .glass {
+  position: relative;
+  background: var(--surface-glass);
+  border: 1px solid var(--border-subtle);
+  border-radius: 26px;
+  box-shadow: inset 0 1px 0 var(--edge), var(--shadow);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+}
+.glass-pop {
+  background: var(--surface-glass-strong);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 var(--edge), var(--shadow-elevated);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+}
+
+/* Pointer-tracked specular sheen */
+.spot {
+  position: relative;
+  isolation: isolate;
+  transition: transform 0.6s var(--ease), box-shadow 0.6s var(--ease), border-color 0.6s var(--ease);
+}
+.spot::before {
+  content: "";
+  position: absolute; inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--accent-2) 70%, transparent), transparent 60%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 0.5s var(--ease);
+  pointer-events: none;
+  z-index: 2;
+}
+.spot::after {
+  content: "";
+  position: absolute; inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--accent) 7%, transparent), transparent 65%);
+  opacity: 0;
+  transition: opacity 0.5s var(--ease);
+  pointer-events: none;
+  z-index: -1;
+}
+@media (hover: hover) {
+  .spot:hover { transform: translateY(-4px); box-shadow: inset 0 1px 0 var(--edge), var(--shadow-elevated); }
+  .spot:hover::before, .spot:hover::after { opacity: 1; }
+}
+.spot:active { transform: scale(0.985); }
+
+/* ── Controls ─────────────────────────────────────── */
+.field {
+  background: var(--fill);
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: background-color 0.3s var(--ease), box-shadow 0.3s var(--ease);
+}
+.field:hover { background: var(--fill-hover); }
+.field:focus-within {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.btn-primary {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background: linear-gradient(180deg, var(--accent-2), var(--accent) 60%);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 1px 2px rgba(0, 0, 0, 0.15), 0 8px 24px -6px color-mix(in srgb, var(--accent) 60%, transparent);
+  transition: transform 0.4s var(--ease-spring), box-shadow 0.4s var(--ease), opacity 0.3s ease, filter 0.3s ease;
+}
+.btn-primary::after {
+  content: "";
+  position: absolute; inset: 0;
+  background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.35) 50%, transparent 70%);
+  transform: translateX(-120%);
+  z-index: -1;
+}
+@media (hover: hover) {
+  .btn-primary:not(:disabled):hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 2px 4px rgba(0, 0, 0, 0.15), 0 14px 32px -8px color-mix(in srgb, var(--accent) 75%, transparent); }
+  .btn-primary:not(:disabled):hover::after { transform: translateX(120%); transition: transform 0.9s var(--ease); }
+}
+.btn-primary:not(:disabled):active { transform: scale(0.95); transition-duration: 0.12s; }
+.btn-primary:disabled { opacity: 0.35; cursor: not-allowed; box-shadow: none; }
+
+/* Range slider */
+.range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 28px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+  --p: 50%;
+}
+.range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(to right, var(--accent) 0 var(--p), var(--line-strong) var(--p) 100%);
+}
+.range::-moz-range-track { height: 4px; border-radius: 9999px; background: var(--line-strong); }
+.range::-moz-range-progress { height: 4px; border-radius: 9999px; background: var(--accent); }
+.range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 22px; height: 22px;
+  margin-top: -9px;
+  border-radius: 9999px;
+  background: #fff;
+  border: 0.5px solid rgba(0, 0, 0, 0.06);
+  box-shadow: var(--thumb-shadow);
+  transition: transform 0.35s var(--ease-spring);
+}
+.range::-moz-range-thumb {
+  width: 22px; height: 22px; border-radius: 9999px; background: #fff; border: 0; box-shadow: var(--thumb-shadow);
+}
+.range:active::-webkit-slider-thumb { transform: scale(1.15); }
+.range:focus-visible { outline: none; }
+.range:focus-visible::-webkit-slider-thumb { box-shadow: var(--thumb-shadow), 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent); }
+
+input[type="text"], input[type="number"] { font-variant-numeric: tabular-nums; }
+
+/* iOS Safari zooms the page when a focused form control is under 16px (browser default is ~13px).
+   Base layer, so explicit larger utilities (e.g. text-[22px]) still win. Never use a smaller size on a control. */
+@layer base {
+  input, select, textarea { font-size: 16px; }
+}
+input::-webkit-outer-spin-button,
+input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.text-gradient {
+  background: linear-gradient(180deg, var(--fg) 30%, color-mix(in srgb, var(--fg) 55%, transparent));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ── Motion ───────────────────────────────────────── */
+@keyframes rise {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); filter: blur(6px); }
+  to { opacity: 1; transform: none; filter: blur(0); }
+}
+.rise { animation: rise 0.45s var(--ease) both; }
+
+@keyframes draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+.draw {
+  stroke-dasharray: 1;
+  animation: draw 1.4s var(--ease) both;
+}
+
+@keyframes grow {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+.grow {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: grow 0.8s var(--ease) both;
+}
+
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+.fade { animation: fade 0.5s var(--ease) both; }
+
+@keyframes pop {
+  from { opacity: 0; transform: translateY(4px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+.pop { animation: pop 0.35s var(--ease) both; }
+
+@keyframes pulse-ring {
+  0% { transform: scale(1); opacity: 0.55; }
+  100% { transform: scale(3.2); opacity: 0; }
+}
+.pulse-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulse-ring 2.4s var(--ease) infinite;
+}
+
+@keyframes row-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.row-in { animation: row-in 0.6s var(--ease) both; }
+
+.ease-out-expo { transition-timing-function: var(--ease); }
+
+/* Castle Siege: effect arrival / departure announcement (duration from --cs-dur) + ⓘ effect pill. */
+@keyframes cs-announce {
+  0% { opacity: 0; transform: translateY(10px) scale(0.92); filter: blur(4px); }
+  14% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+  94% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-6px) scale(0.98); }
+}
+.cs-announce { animation: cs-announce var(--cs-dur, 4.8s) var(--ease) both; }
+/* Showcase countdown bar: driven every frame from the renderer's showcase clock (starts full, drains to 0). */
+.cs-announce .cs-progress { will-change: transform; }
+/* Dark Moon icon sinks in with a violet glow. */
+@keyframes cs-moon-sink {
+  0% { transform: translateY(-16px) scale(0.85); filter: drop-shadow(0 0 0 rgba(140,100,255,0)); }
+  60% { transform: translateY(2px) scale(1.06); filter: drop-shadow(0 0 16px rgba(140,100,255,0.95)); }
+  100% { transform: translateY(0) scale(1); filter: drop-shadow(0 0 10px rgba(140,100,255,0.6)); }
+}
+.cs-moon-sink { animation: cs-moon-sink 1.1s var(--ease) both; }
+/* Last 10 s of a turn: vivid red pulse. */
+@keyframes cs-timer-warn {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255,70,60,0.65); }
+  50% { transform: scale(1.06); box-shadow: 0 0 0 8px rgba(255,70,60,0); }
+}
+.cs-timer-warn { animation: cs-timer-warn 1s ease-in-out infinite; }
+/* Last 10 s: the timer "pops" once per second, in sync with the tick sound (re-keyed every second). */
+@keyframes cs-timer-pop {
+  0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255,70,60,0.7); }
+  28% { transform: scale(1.18); box-shadow: 0 0 0 6px rgba(255,70,60,0.25); }
+  100% { transform: scale(1); box-shadow: 0 0 0 10px rgba(255,70,60,0); }
+}
+.cs-timer-pop { animation: cs-timer-pop 0.5s cubic-bezier(0.22,1,0.36,1) both; }
+/* ⓘ button: extends smoothly into the yellow effect pill. */
+.cs-info-pill { transition: background 0.5s var(--ease), border-color 0.5s var(--ease), box-shadow 0.5s var(--ease), transform 0.3s var(--ease); }
+@keyframes cs-moon-rise {
+  0% { transform: translateY(18px) scale(0.8); filter: drop-shadow(0 0 0 rgba(255,70,60,0)); }
+  60% { transform: translateY(0) scale(1.06); filter: drop-shadow(0 0 16px rgba(255,70,60,0.9)); }
+  100% { transform: translateY(0) scale(1); filter: drop-shadow(0 0 10px rgba(255,70,60,0.6)); }
+}
+.cs-moon-rise { animation: cs-moon-rise 1.1s var(--ease) both; }
+@keyframes cs-spin-up {
+  0% { transform: rotate(-200deg) scale(0.3); opacity: 0; }
+  100% { transform: rotate(0) scale(1); opacity: 1; }
+}
+.cs-spin-up { animation: cs-spin-up 0.9s var(--ease) both; }
+@keyframes cs-flash {
+  0%, 100% { filter: drop-shadow(0 0 0 rgba(255,240,170,0)); }
+  12% { filter: drop-shadow(0 0 14px rgba(255,240,170,1)); }
+  24% { filter: drop-shadow(0 0 2px rgba(255,240,170,0.3)); }
+  32% { filter: drop-shadow(0 0 12px rgba(255,240,170,0.9)); }
+}
+.cs-flash { animation: cs-flash 1.2s ease-out both; }
+@keyframes cs-swoop {
+  0% { transform: translate(-28px, -26px) rotate(-18deg); opacity: 0; }
+  100% { transform: translate(0, 0) rotate(0); opacity: 1; }
+}
+.cs-swoop { animation: cs-swoop 0.8s var(--ease) both; }
+@keyframes cs-chip-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.cs-chip-in { animation: cs-chip-in 0.45s var(--ease) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rise, .draw, .grow, .fade, .pop, .row-in, .pulse-ring, .ambient::before, .ambient::after { animation: none !important; }
+  .cs-moon-rise, .cs-moon-sink, .cs-spin-up, .cs-flash, .cs-swoop, .cs-chip-in, .cs-timer-warn, .cs-timer-pop { animation: none !important; }
+  .draw { stroke-dasharray: none; }
+  *, *::before, *::after { transition-duration: 0.01ms !important; }
+}

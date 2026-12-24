@@ -1,0 +1,20 @@
+[package]
+name = "temper-gateway"
+version = "0.1.0"
+edition = "2021"
+description = "A generic realtime edge for any Temper app: WebSockets over records, guest ES256 tokens, ephemeral relays, static UI."
+license = "MIT"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "signal"] }
+axum = { version = "0.8", features = ["ws"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+p256 = { version = "0.13", features = ["ecdsa", "pem"] }
+base64 = "0.22"
+getrandom = "0.2"
+
+[dev-dependencies]
+tokio-tungstenite = "0.26"

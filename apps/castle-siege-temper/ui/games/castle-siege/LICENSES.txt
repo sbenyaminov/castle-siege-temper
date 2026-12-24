@@ -1,0 +1,43 @@
+Castle Siege assets — licenses
+================================
+
+All files under public/games/castle-siege/ are released under Creative Commons Zero (CC0 1.0 Universal):
+https://creativecommons.org/publicdomain/zero/1.0/
+Attribution is not required; it is given here as a courtesy.
+
+Sprites
+-------
+sprites/castle/*.png
+  Kenney — Platformer Pack: Medieval (https://kenney.nl/assets/platformer-pack-medieval), CC0.
+  stone-wall (018), stone-wall-damaged (019), stone-wall-cracked (043), battlement (020),
+  battlement-broken (021), tower-roof-left/middle/right (006/007/008), arrow-slit (125),
+  door (090), portcullis (150), banner-red (069), banner-green (070), flag-red (143),
+  flag-green (212), fence-wood (205), brazier (187).
+
+sprites/props/*.png
+  Kenney — Medieval RTS (https://kenney.nl/assets/medieval-rts), Retina PNGs, CC0.
+  pine-tree (03), log (06), rocks (09), rocks-large (10), dirt-mound (15), fire (20).
+
+Audio
+-----
+audio/arrow-launch.mp3       "Shoot_01" — 150 Combat Sound Effects compilation, source s01: Cosmo Myzrail Gorynych (CoMiGo), CC0.
+audio/catapult-launch.mp3    "HeavyShot_01" — 150 Combat Sound Effects compilation, source s01: Cosmo Myzrail Gorynych (CoMiGo), CC0.
+audio/fireball-cast.mp3      "Fire Spell Impact 1" — 150 Combat Sound Effects compilation, source s06: lentikula, CC0.
+audio/fireball-impact.mp3    "Fire Spell Impact 2" — 150 Combat Sound Effects compilation, source s06: lentikula, CC0.
+audio/river-splash.mp3       "Water Spell Impact 2" — 150 Combat Sound Effects compilation, source s06: lentikula, CC0.
+audio/stone-crumble.mp3      "explosion_crunch_002" — 150 Combat Sound Effects compilation, source s04: Kenney Sci-fi Sounds, CC0.
+audio/catapult-creak.mp3     Kenney — RPG Audio (creak2), CC0.
+audio/stone-impact.mp3       Kenney — Impact Sounds (impactMining_002), CC0.
+audio/ui-ready.mp3           Kenney — Interface Sounds (confirmation_002), CC0.
+audio/ui-tick.mp3            Kenney — Interface Sounds (tick_002), CC0.
+audio/ui-switch.mp3          Kenney — Interface Sounds (switch_002), CC0.
+
+The "150 Combat Sound Effects" compilation (OpenGameArt, https://opengameart.org/content/150-combat-sound-effects)
+states that every included WAV is CC0 1.0. WAV sources were converted to Ogg Vorbis for size; no other changes.
+The victory fanfare is synthesized at runtime with the Web Audio API (no audio file).
+
+Audio files are re-encoded as mono 64 kbps MP3, loudness-normalized (EBU R128, I=-16 LUFS, TP=-1.5 dBTP, LRA=7).
+Additional sounds (heavy catapult thump, vortex whoosh, dragon roar, victory horn, rain/wind ambience) are synthesized at runtime with the Web Audio API.
+
+sprites/castle-atlas.png, sprites/props-atlas.png
+                             Original artwork made for Playground's Castle Siege prototype.

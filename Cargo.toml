@@ -1,0 +1,5 @@
+# Our own cargo workspace, beside (not inside) vendor/temper, which stays 100% untouched.
+[workspace]
+resolver = "2"
+members = ["crates/temper-gateway"]
+exclude = ["vendor"]
