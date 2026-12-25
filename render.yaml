@@ -1,0 +1,13 @@
+# Render Blueprint for Castle Siege on Temper. In Render: New > Blueprint > pick sbenyaminov/castle-siege-temper.
+services:
+  - type: web
+    name: castle-siege-temper
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /apps/castle-siege/ui/
+    autoDeploy: true
+    envVars:
+      - key: TEMPER_DATA
+        value: /data

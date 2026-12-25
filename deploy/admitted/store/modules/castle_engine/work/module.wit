@@ -1,0 +1,35 @@
+package temper:module;
+world module {
+  import debug-message: func(message: list<u8>) -> bool;
+  variant %input-kind { %ask-shot, %ask-start, %ask-ai-shot, %ask-advance }
+  variant %input-effect { %tornado, %dark-moon, %no-effect, %blood-moon, %heavy-storm, %river-dragon }
+  variant %input-p-team-value { %team-a, %team-b }
+  variant %input-weapon { %dragon-strike, %ballista-arrow, %arcane-fireball, %catapult-boulder }
+  variant %input-ai-team-some { %team-a, %team-b }
+  variant %input-ai-team { %none, %some(%input-ai-team-some) }
+  variant %input-shooter { %bot, %human(string), %no-shooter }
+  variant %input-last-sky { %tornado, %dark-moon, %no-effect, %blood-moon, %heavy-storm, %river-dragon }
+  variant %input-turn-team { %team-a, %team-b }
+  variant %input-last-global { %tornado, %dark-moon, %no-effect, %blood-moon, %heavy-storm, %river-dragon }
+  record %input { %now: s64, %hp-a: s64, %hp-b: s64, %kind: %input-kind, %effect: %input-effect, %max-hp: s64, %p-team: list<tuple<string, %input-p-team-value>>, %skip-a: s64, %skip-b: s64, %sky-cd: s64, %weapon: %input-weapon, %wind-x: s64, %wind-y: s64, %ai-team: %input-ai-team, %shooter: %input-shooter, %turn-no: s64, %cursor-a: s64, %cursor-b: s64, %last-sky: %input-last-sky, %map-seed: s64, %p-joined: list<tuple<string, s64>>, %p-online: list<tuple<string, bool>>, %rng-state: s64, %turn-team: %input-turn-team, %started-at: s64, %tornado-cd: s64, %angle-milli: s64, %barricade-a: bool, %barricade-b: bool, %effect-seed: s64, %last-global: %input-last-global, %mist-a-left: s64, %mist-a-used: s64, %mist-b-left: s64, %mist-b-used: s64, %power-milli: s64, %effect-turns: s64, %wind-enabled: bool, %castle-max-hp: s64, %effects-enabled: bool }
+  variant %answer-kind { %started, %advanced, %resolved }
+  variant %answer-effect { %tornado, %dark-moon, %no-effect, %blood-moon, %heavy-storm, %river-dragon }
+  variant %answer-winner-some { %team-a, %team-b }
+  variant %answer-winner { %none, %some(%answer-winner-some) }
+  variant %answer-last-sky { %tornado, %dark-moon, %no-effect, %blood-moon, %heavy-storm, %river-dragon }
+  variant %answer-next-team { %team-a, %team-b }
+  variant %answer-shot-miss { %no-miss, %miss-river, %miss-ground, %miss-offmap, %miss-spikes, %miss-timeout, %miss-barricade, %miss-dragon-block }
+  variant %answer-shot-proc { %no-proc, %burn-proc, %crit-proc }
+  variant %answer-last-global { %tornado, %dark-moon, %no-effect, %blood-moon, %heavy-storm, %river-dragon }
+  variant %answer-shot-weapon { %dragon-strike, %ballista-arrow, %arcane-fireball, %catapult-boulder }
+  variant %answer-next-shooter { %bot, %human(string), %no-shooter }
+  variant %answer-shot-hit-part { %core, %roof, %tower, %no-part }
+  variant %answer-shot-hit-team-some { %team-a, %team-b }
+  variant %answer-shot-hit-team { %none, %some(%answer-shot-hit-team-some) }
+  variant %answer-shot-barricade-team-some { %team-a, %team-b }
+  variant %answer-shot-barricade-team { %none, %some(%answer-shot-barricade-team-some) }
+  variant %answer-shot-last-stand-team-some { %team-a, %team-b }
+  variant %answer-shot-last-stand-team { %none, %some(%answer-shot-last-stand-team-some) }
+  record %answer { %hp-a: s64, %hp-b: s64, %kind: %answer-kind, %lead: u64, %exits: s64, %effect: %answer-effect, %skip-a: s64, %skip-b: s64, %sky-cd: s64, %wind-x: s64, %wind-y: s64, %winner: %answer-winner, %arrivals: s64, %cursor-a: s64, %cursor-b: s64, %last-sky: %answer-last-sky, %map-seed: s64, %match-id: string, %next-team: %answer-next-team, %rng-state: s64, %shot-miss: %answer-shot-miss, %shot-proc: %answer-shot-proc, %stat-hits: s64, %dragon-hit: bool, %shot-angle: s64, %shot-power: s64, %stat-crits: s64, %tornado-cd: s64, %barricade-a: bool, %barricade-b: bool, %effect-seed: s64, %last-global: %answer-last-global, %mist-a-left: s64, %mist-a-used: s64, %mist-b-left: s64, %mist-b-used: s64, %shot-damage: s64, %shot-weapon: %answer-shot-weapon, %stat-damage: s64, %effect-turns: s64, %next-shooter: %answer-next-shooter, %shot-critical: bool, %shot-duration: s64, %shot-hit-part: %answer-shot-hit-part, %shot-hit-team: %answer-shot-hit-team, %shot-impact-x: s64, %shot-impact-y: s64, %shot-dragon-clock: s64, %shot-barricade-team: %answer-shot-barricade-team, %shot-last-stand-team: %answer-shot-last-stand-team }
+  export call: func(input: %input) -> option<%answer>;
+}

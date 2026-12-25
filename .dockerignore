@@ -1,0 +1,13 @@
+# Keep the build context small (build output and local run data are rebuilt inside the image).
+.git
+target
+vendor/temper/target
+.run
+.admit
+.dst
+.smoke*
+.logs-setup
+.build-noble
+**/node_modules
+apps/castle-siege-temper/ui-src/node_modules
+*.log
