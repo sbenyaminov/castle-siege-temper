@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="sky" cx="50%" cy="34%" r="72%">
+      <stop offset="0%" stop-color="#28316B" />
+      <stop offset="60%" stop-color="#141942" />
+      <stop offset="100%" stop-color="#0E1230" />
+    </radialGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFE08A" />
+      <stop offset="100%" stop-color="#E5A232" />
+    </linearGradient>
+    <linearGradient id="stone" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E7ECF8" />
+      <stop offset="100%" stop-color="#A8B4D6" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#sky)" />
+  <circle cx="256" cy="146" r="64" fill="#F2B33D" opacity="0.2" />
+  <circle cx="256" cy="146" r="40" fill="url(#gold)" />
+  <!-- Twin towers -->
+  <path d="M120 198 h24 v18 h18 v-18 h24 v18 h18 v-18 h24 v186 h-108 Z" fill="url(#stone)" />
+  <path d="M284 198 h24 v18 h18 v-18 h24 v18 h18 v-18 h24 v186 h-108 Z" fill="url(#stone)" />
+  <!-- Center keep -->
+  <path d="M196 244 h24 v18 h24 v-18 h24 v18 h24 v-18 h24 v140 h-120 Z" fill="url(#stone)" />
+  <!-- Tower spires -->
+  <polygon points="174,126 128,198 220,198" fill="#5B7CFA" />
+  <polygon points="338,126 292,198 384,198" fill="#EE5A4A" />
+  <!-- Keep arch gate -->
+  <path d="M228 384 v-56 a28 28 0 0 1 56 0 v56 Z" fill="#0E1230" />
+  <!-- Tower arrow slits -->
+  <rect x="166" y="236" width="16" height="44" rx="8" fill="#0E1230" />
+  <rect x="330" y="236" width="16" height="44" rx="8" fill="#0E1230" />
+  <!-- Ground band -->
+  <rect x="88" y="380" width="336" height="18" rx="9" fill="url(#gold)" />
+</svg>

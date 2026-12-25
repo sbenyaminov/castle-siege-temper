@@ -67,6 +67,10 @@ pub struct Rules {
     pub learn: HashMap<String, Vec<(String, String)>>,
     /// player id -> last seen display name
     names: Mutex<HashMap<String, String>>,
+    /// player id -> explicit display name override from set_player_name / latest join
+    overrides: Mutex<HashMap<String, String>>,
+    /// room id -> owner player id (so Lobby room_owner reflects player renames)
+    room_owners: Mutex<HashMap<String, String>>,
 }
 
 pub fn rk(app: &str, record: &str) -> String {
@@ -101,8 +105,13 @@ pub enum AimVerdict {
 }
 
 impl Rules {
-    pub fn observe(&self, _key: &RecordKey, body: &Json) {
+    pub fn observe(&self, key: &RecordKey, body: &Json) {
         let Some(f) = fields(body) else { return };
+        if key.record == "GameRoom" {
+            if let Some(owner) = user_of(f.get("owner")) {
+                self.room_owners.lock().unwrap_or_else(|e| e.into_inner()).insert(key.id.clone(), owner);
+            }
+        }
         let mut names = self.names.lock().unwrap_or_else(|e| e.into_inner());
         for v in f.values() {
             for (k, v) in entries(Some(v)) {
@@ -115,8 +124,67 @@ impl Rules {
         }
     }
 
+    pub fn set_override(&self, player: &str, name: &str) {
+        if player.is_empty() || name.is_empty() {
+            return;
+        }
+        self.overrides.lock().unwrap_or_else(|e| e.into_inner()).insert(player.to_string(), name.to_string());
+        self.names.lock().unwrap_or_else(|e| e.into_inner()).insert(player.to_string(), name.to_string());
+    }
+
     pub fn name(&self, player: &str) -> Option<String> {
+        if let Some(n) = self.overrides.lock().unwrap_or_else(|e| e.into_inner()).get(player) {
+            return Some(n.clone());
+        }
         self.names.lock().unwrap_or_else(|e| e.into_inner()).get(player).cloned()
+    }
+
+    pub fn has_player(body: &Json, player: &str) -> bool {
+        let Some(f) = fields(body) else { return false };
+        entries(f.get("p_name")).iter().any(|(k, _)| k == player)
+    }
+
+    /// Rewrites outgoing snapshot bodies with any live player display-name overrides.
+    pub fn rewrite_body(&self, key: &RecordKey, body: &Json) -> Json {
+        let overrides = self.overrides.lock().unwrap_or_else(|e| e.into_inner());
+        if overrides.is_empty() {
+            return body.clone();
+        }
+        let mut out = body.clone();
+        let Some(f) = out.get_mut("fields").and_then(|v| v.as_object_mut()) else { return out };
+        if key.record == "GameRoom" {
+            if let Some(Json::Array(arr)) = f.get_mut("p_name") {
+                for entry in arr.iter_mut() {
+                    if let Some(pair) = entry.as_array_mut() {
+                        if let Some(pid) = pair.first().and_then(|v| v.as_str()) {
+                            if let Some(name) = overrides.get(pid) {
+                                if pair.len() >= 2 {
+                                    pair[1] = Json::String(name.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if key.record == "Lobby" {
+            let owners = self.room_owners.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(Json::Array(arr)) = f.get_mut("room_owner") {
+                for entry in arr.iter_mut() {
+                    if let Some(pair) = entry.as_array_mut() {
+                        if let Some(room_id) = pair.first().and_then(|v| v.as_str()) {
+                            if let Some(owner_pid) = owners.get(room_id) {
+                                if let Some(name) = overrides.get(owner_pid) {
+                                    if pair.len() >= 2 {
+                                        pair[1] = Json::String(name.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
     }
 
     pub fn closed_code(&self, key: &RecordKey, body: &Json) -> Option<u16> {
@@ -148,16 +216,32 @@ impl Rules {
     }
 
     /// The stored player id a successful `mv` by this caller reveals, if the rule says so.
-    pub fn learned(&self, key: &RecordKey, mv: &str, body: &Json, before: Option<&Json>) -> Option<String> {
+    pub fn learned(&self, key: &RecordKey, mv: &str, body: &Json, before: Option<&Json>, hint_name: Option<&str>) -> Option<String> {
         let how = self.learn.get(&rk(&key.app, &key.record))?.iter().find(|(m, _)| m == mv).map(|(_, h)| h.clone())?;
         let f = fields(body)?;
         if how == "owner" {
             return user_of(f.get("owner"));
         }
-        let now: HashSet<String> = entries(f.get(&how)).into_iter().map(|(k, _)| k).collect();
+        let now_entries = entries(f.get(&how));
+        let now: HashSet<String> = now_entries.iter().map(|(k, _)| k.clone()).collect();
         let old: HashSet<String> = before.and_then(fields).map(|b| entries(b.get(&how)).into_iter().map(|(k, _)| k).collect()).unwrap_or_default();
         let new: Vec<String> = now.difference(&old).cloned().collect();
-        (new.len() == 1).then(|| new[0].clone())
+        if new.len() == 1 {
+            return Some(new[0].clone());
+        }
+        if new.len() > 1 {
+            if let Some(hint) = hint_name {
+                let matched: Vec<String> = now_entries
+                    .into_iter()
+                    .filter(|(k, v)| new.contains(k) && v.as_str() == Some(hint))
+                    .map(|(k, _)| k)
+                    .collect();
+                if matched.len() == 1 {
+                    return Some(matched[0].clone());
+                }
+            }
+        }
+        None
     }
 
     /// Whether a learn rule applies to this record at all.
@@ -239,5 +323,40 @@ mod tests {
         assert_eq!(Rules::came_online(Some(&before), &joined), None);
         let back = serde_json::json!({ "fields": { "p_online": [["ann", true]] } });
         assert_eq!(Rules::came_online(Some(&before), &back), Some("ann".to_string()));
+    }
+
+    #[test]
+    fn player_name_override_rewrites_room_lobby_and_leaderboard() {
+        let r = rules();
+        let pid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let room_body = serde_json::json!({
+            "fields": {
+                "owner": pid,
+                "p_name": [[pid, "Guest AAAA"], ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "Guest BBBB"]]
+            }
+        });
+        let rk_room = RecordKey { app: "castle-siege".into(), record: "GameRoom".into(), id: "abc123".into() };
+        let rk_lobby = RecordKey { app: "castle-siege".into(), record: "Lobby".into(), id: "global".into() };
+        r.observe(&rk_room, &room_body);
+        r.set_override(pid, "Shlomo");
+        // Re-observing stale Temper snapshot must not clobber the override.
+        r.observe(&rk_room, &room_body);
+        assert_eq!(r.name(pid).as_deref(), Some("Shlomo"));
+        let rewritten_room = r.rewrite_body(&rk_room, &room_body);
+        assert_eq!(rewritten_room["fields"]["p_name"][0][1], "Shlomo");
+        assert_eq!(rewritten_room["fields"]["p_name"][1][1], "Guest BBBB");
+        let lobby_body = serde_json::json!({ "fields": { "room_owner": [["abc123", "Guest AAAA"]] } });
+        let rewritten_lobby = r.rewrite_body(&rk_lobby, &lobby_body);
+        assert_eq!(rewritten_lobby["fields"]["room_owner"][0][1], "Shlomo");
+    }
+
+    #[test]
+    fn learned_uses_hint_name_for_simultaneous_joins() {
+        let mut r = rules();
+        r.learn.insert("castle-siege/GameRoom".into(), vec![("join".into(), "p_name".into())]);
+        let before = serde_json::json!({ "fields": { "p_name": [["p1", "Host"]] } });
+        let after = serde_json::json!({ "fields": { "p_name": [["p1", "Host"], ["p2", "Alice"], ["p3", "Bob"]] } });
+        assert_eq!(r.learned(&key(), "join", &after, Some(&before), Some("Alice")), Some("p2".into()));
+        assert_eq!(r.learned(&key(), "join", &after, Some(&before), Some("Bob")), Some("p3".into()));
     }
 }

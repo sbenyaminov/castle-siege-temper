@@ -10,9 +10,12 @@ import { currentPath, subscribePath, UI_BASE } from "./temper/next-navigation";
 function App() {
   const path = useSyncExternalStore(subscribePath, currentPath);
   const room = path.startsWith(UI_BASE) ? path.slice(UI_BASE.length).replace(/\/+$/, "") : "";
+  if (room && isValidRoomCode(room)) {
+    return <CastleSiegeRoom key={room} roomId={room} />;
+  }
   return (
     <main className="mx-auto min-h-dvh max-w-5xl px-4 py-6">
-      {room && isValidRoomCode(room) ? <CastleSiegeRoom key={room} roomId={room} /> : <CastleSiegeLobby />}
+      <CastleSiegeLobby />
     </main>
   );
 }

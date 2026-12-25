@@ -253,6 +253,7 @@ type Game = {
   camTarget: number | null;
   follow: boolean;
   camHold: number;
+  camFocusedTurn: number;
   /** Local ms when the server's turn clock starts (no aiming before it). */
   turnStartsAtLocal: number | null;
   userPanned: boolean;
@@ -427,6 +428,7 @@ export function createArenaRenderer(
     camTarget: null,
     follow: false,
     camHold: 0,
+    camFocusedTurn: 0,
     turnStartsAtLocal: null,
     userPanned: false,
     shake: 0,
@@ -758,6 +760,8 @@ export function createArenaRenderer(
       g.retaliation = null;
       // The dragon's retaliation IS his departure: one clear beat before the next effect arrives.
       g.showDelay = Math.max(g.showDelay, BETWEEN_S);
+      g.camHold = Math.max(g.camHold, 0.4);
+      g.userPanned = false;
       g.banner = "The Dragon flies off — the sky is clear.";
       g.bannerT = 2.4;
       g.phase = "settle";
@@ -779,6 +783,7 @@ export function createArenaRenderer(
       // The dragon's retaliation IS his departure: one clear beat before the next effect arrives.
       g.showDelay = Math.max(g.showDelay, BETWEEN_S);
         g.flight = null;
+        g.camFocusedTurn = 0;
         g.camTarget = s.turn ? shooterCam(s.turn.team) : null;
       }
       g.world = buildWorld(s.map);
@@ -877,7 +882,9 @@ export function createArenaRenderer(
       if (turn.number !== g.turnNumber) {
         g.turnNumber = turn.number;
         g.active = turn.team;
-        if (!g.flight && !g.userPanned) g.camHold = Math.max(g.camHold, 0.2);
+        g.userPanned = false;
+        g.panV = 0;
+        if (!g.flight) g.camHold = Math.max(g.camHold, 0.2);
         if (!anim && inp.myTeam === turn.team && s.phase === "playing") play("ui_tick", 0.8);
       }
       g.active = turn.team;
@@ -1009,14 +1016,35 @@ export function createArenaRenderer(
       }
       if (idx >= frames.length - 1) resolveImpact();
     }
-    if (g.camHold > 0 && !g.flight && !g.showcase && g.showQueue.length === 0) {
+    if (g.camHold > 0 && !g.flight && !g.retaliation && !g.showcase && g.showQueue.length === 0) {
       g.camHold = Math.max(0, g.camHold - dt);
       if (g.camHold === 0 && !g.retaliation) {
         g.trail = [];
         // Never park the camera on a wall of opaque enemy mist: show your own castle instead.
         const hidden = g.myTeam !== null && g.active !== g.myTeam && g.mistLeft[g.active] > 0;
-        if (g.phase !== "over" && !g.userPanned) g.camTarget = shooterCam(hidden && g.myTeam ? g.myTeam : g.active);
+        if (g.phase !== "over" && !g.userPanned) {
+          g.camTarget = shooterCam(hidden && g.myTeam ? g.myTeam : g.active);
+          g.camFocusedTurn = g.turnNumber;
+        }
       }
+    }
+    if (
+      !g.flight &&
+      !g.retaliation &&
+      !g.showcase &&
+      g.showQueue.length === 0 &&
+      g.showDelay <= 0 &&
+      g.camHold <= 0 &&
+      g.phase !== "over" &&
+      g.turnNumber > 0 &&
+      g.camFocusedTurn !== g.turnNumber
+    ) {
+      g.camFocusedTurn = g.turnNumber;
+      g.userPanned = false;
+      g.panV = 0;
+      g.trail = [];
+      const hidden = g.myTeam !== null && g.active !== g.myTeam && g.mistLeft[g.active] > 0;
+      g.camTarget = shooterCam(hidden && g.myTeam ? g.myTeam : g.active);
     }
 
     for (const team of ["A", "B"] as const) {
@@ -3531,7 +3559,7 @@ export function createArenaRenderer(
   resize();
   const ro = new ResizeObserver(() => resize());
   ro.observe(wrap);
-  g.cam = shooterCam(first.myTeam ?? g.active);
+  g.cam = shooterCam(first.state.turn?.team ?? first.myTeam ?? g.active);
 
   let raf = 0;
   let last = performance.now();
@@ -3584,7 +3612,13 @@ export function createArenaRenderer(
     },
     resetCamera: (): void => {
       g.userPanned = false;
-      g.camTarget = shooterCam(g.myTeam ?? g.active);
+      g.panV = 0;
+      if (g.phase === "over") {
+        g.camTarget = shooterCam(g.myTeam ?? g.active);
+        return;
+      }
+      const hidden = g.myTeam !== null && g.active !== g.myTeam && g.mistLeft[g.active] > 0;
+      g.camTarget = shooterCam(hidden && g.myTeam ? g.myTeam : g.active);
     },
     hud: (): ArenaHudInfo => ({
       matchTime: g.matchTime,

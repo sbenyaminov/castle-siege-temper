@@ -123,6 +123,18 @@ body {
   position: relative;
 }
 
+html[data-cs-arena="true"],
+body[data-cs-arena="true"] {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #0E1230;
+  touch-action: none;
+}
+
 ::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 
 .tnum, .tabular-nums { font-variant-numeric: tabular-nums; }

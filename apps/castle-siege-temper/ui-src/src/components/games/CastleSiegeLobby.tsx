@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { GameConnection, type ConnectionStatus } from "@/lib/games/ws-client";
+import { GameConnection, getSavedPlayerName, PLAYER_NAME_MAX, setSavedPlayerName, type ConnectionStatus } from "@/lib/games/ws-client";
 import type { LobbyRoomSummary } from "@/lib/games/castle-siege/protocol";
 import { generateRoomCode, parseGamesHost, parseLeaderboard, type LeaderboardRow } from "@/lib/games/rooms";
 
@@ -75,6 +75,64 @@ function RoomsCard() {
   );
 }
 
+function PlayerNameCard() {
+  const [name, setName] = useState<string>(() => getSavedPlayerName());
+  return (
+    <section className="card rise flex items-center gap-3 px-4 py-3" style={{ animationDelay: "20ms" }} aria-label="Your player name">
+      <label htmlFor="player-name-input" className="shrink-0 text-[14px] font-semibold text-muted">
+        Your Name
+      </label>
+      <input
+        id="player-name-input"
+        type="text"
+        value={name}
+        maxLength={PLAYER_NAME_MAX}
+        placeholder="Enter your name"
+        autoComplete="nickname"
+        onChange={(e) => {
+          const val = e.target.value;
+          setName(val);
+          setSavedPlayerName(val);
+        }}
+        onBlur={() => {
+          const trimmed = setSavedPlayerName(name);
+          setName(trimmed);
+        }}
+        className="min-w-0 flex-1 rounded-xl bg-fill px-3 py-2 text-[16px] font-medium outline-none transition-colors focus:bg-fill-hover"
+      />
+    </section>
+  );
+}
+
+function IosFullscreenTip() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const isIphone = /iPhone/i.test(navigator.userAgent);
+    const isStandalone = Boolean((navigator as { standalone?: boolean }).standalone) || window.matchMedia?.("(display-mode: standalone)").matches;
+    const dismissed = localStorage.getItem("cs-ios-tip-dismissed") === "1";
+    if (isIphone && !isStandalone && !dismissed) setVisible(true);
+  }, []);
+  if (!visible) return null;
+  return (
+    <div className="card rise flex items-center gap-3 px-4 py-2.5 text-[13px] text-muted" role="note">
+      <span className="min-w-0 flex-1">
+        For edge-to-edge fullscreen on iPhone without the URL bar, tap <strong className="font-semibold text-fg">Share → Add to Home Screen</strong>.
+      </span>
+      <button
+        type="button"
+        aria-label="Dismiss tip"
+        onClick={() => {
+          localStorage.setItem("cs-ios-tip-dismissed", "1");
+          setVisible(false);
+        }}
+        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-fill text-muted hover:bg-fill-hover"
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
 function CreateRoomButton() {
   const router = useRouter();
   return (
@@ -138,7 +196,9 @@ export function CastleSiegeLobby() {
   return (
     <div className="grid items-start gap-4 md:grid-cols-[1.2fr_1fr] md:gap-6">
       <div className="grid content-start gap-4 md:gap-6">
+        <PlayerNameCard />
         <CreateRoomButton />
+        <IosFullscreenTip />
         <RoomsCard />
       </div>
       <LeaderboardCard />

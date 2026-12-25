@@ -187,7 +187,7 @@ impl Conn {
                         *latest = Some(snap.clone());
                     }
                 }
-                self.send(snapshot_frame(&key, &snap, reason))
+                self.send(snapshot_frame(&key, &snap, &self.gw.config.rules, reason))
             }
             Err(e) => self.send(error_frame(None, 502, serde_json::Value::String(e))),
         }
@@ -196,8 +196,13 @@ impl Conn {
     fn presence_move(&self, key: &RecordKey, connect: bool) {
         let Some(p) = self.gw.config.presence.get(&format!("{}/{}", key.app, key.record)) else { return };
         let mv = if connect { p.on_connect.clone() } else { p.on_disconnect.clone() };
-        let (gw, token, key) = (self.gw.clone(), self.token.clone(), key.clone());
+        let (gw, token, key, subject) = (self.gw.clone(), self.token.clone(), key.clone(), self.subject.clone());
         tokio::spawn(async move {
+            let lock = gw.presence.lock_for(&key, &subject);
+            let _guard = lock.lock().await;
+            if gw.presence.is_open(&key, &subject) != connect {
+                return;
+            }
             let Some(app_id) = gw.config.apps.get(&key.app) else { return };
             let idem = format!("presence-{}", random_hex(12));
             let _ = gw.temper.make_move(&token, app_id, &key.record, &key.id, &mv, &serde_json::json!({}), &idem).await;
@@ -241,6 +246,27 @@ impl Conn {
                 let Some(app_id) = self.gw.config.apps.get(&key.app).cloned() else { return };
                 let (gw, token, out) = (self.gw.clone(), self.token.clone(), self.out.clone());
                 let mut input = input.unwrap_or_else(|| serde_json::json!({}));
+                if mv == "set_player_name" && key.record == "GameRoom" {
+                    let trimmed = input.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                    if trimmed.is_empty() || trimmed.chars().count() > 24 {
+                        return self.send(error_frame(Some(&command_id), 400, serde_json::json!({ "code": "BAD_FRAME", "words": "Name must be 1 to 24 characters." })));
+                    }
+                    let Some(player_id) = gw.identities.player(&key.app, &self.subject) else {
+                        return self.send(error_frame(Some(&command_id), 403, serde_json::json!({ "code": "NOT_IN_ROOM", "words": "Join the room first." })));
+                    };
+                    let snap_pos = self.subs.get(&key).and_then(|s| {
+                        let guard = s.hub.latest.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.as_ref().filter(|sn| crate::rules::Rules::has_player(&sn.body, &player_id)).map(|sn| sn.position)
+                    });
+                    let Some(position) = snap_pos else {
+                        return self.send(error_frame(Some(&command_id), 403, serde_json::json!({ "code": "NOT_IN_ROOM", "words": "Not a player in this room." })));
+                    };
+                    gw.config.rules.set_override(&player_id, &trimmed);
+                    gw.hubs.rebroadcast(&key, &gw.config.rules);
+                    gw.hubs.rebroadcast(&RecordKey { app: key.app.clone(), record: "Lobby".into(), id: "global".into() }, &gw.config.rules);
+                    let ack: Arc<str> = serde_json::json!({ "type": "ACK", "commandId": command_id, "position": position, "playerId": player_id }).to_string().into();
+                    return self.send(ack);
+                }
                 if let Some((field, max)) = gw.config.trim_for(&key.app, &mv) {
                     if let Some(v) = input.get(&field).and_then(|v| v.as_str()) {
                         let t = v.trim().to_string();
@@ -250,24 +276,74 @@ impl Conn {
                         input[&field] = serde_json::Value::String(t);
                     }
                 }
-                let learns = gw.config.rules.learn.get(&crate::rules::rk(&key.app, &key.record)).is_some_and(|l| l.iter().any(|(m, _)| *m == mv))
-                    && gw.identities.player(&key.app, &self.subject).is_none();
+                let is_learn_move = gw.config.rules.learn.get(&crate::rules::rk(&key.app, &key.record)).is_some_and(|l| l.iter().any(|(m, _)| *m == mv));
+                let known_player = if is_learn_move { gw.identities.player(&key.app, &self.subject) } else { None };
+                let learns = is_learn_move && known_player.is_none();
                 let before = if learns { self.latest(&key) } else { None };
                 let subject = self.subject.clone();
                 // Its own task: a slow move never holds up aim frames or other commands.
                 tokio::spawn(async move {
+                    let submit_name = if is_learn_move {
+                        input
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty() && s.chars().count() <= 24)
+                            .map(str::to_string)
+                    } else {
+                        None
+                    };
+                    if let (Some(pid), Some(trimmed)) = (known_player.as_deref(), submit_name.as_deref()) {
+                        gw.config.rules.set_override(pid, trimmed);
+                    }
                     let outcome = gw.temper.make_move(&token, &app_id, &key.record, &key.id, &mv, &input, &command_id).await;
-                    // Learn right away, before anyone else can join, which stored player id this credential is.
-                    if learns && matches!(outcome, Ok(MoveOutcome::Done { .. })) {
-                        if let Ok(snap) = gw.temper.read(&token, &app_id, &key.record, &key.id, None, Duration::from_secs(10)).await {
-                            if let Some(p) = gw.config.rules.learned(&key, &mv, &snap.body, before.as_ref()) {
-                                gw.identities.learn(&key.app, &subject, &p);
+                    let mut ack_player_id = if is_learn_move { known_player.or_else(|| gw.identities.player(&key.app, &subject)) } else { None };
+                    if is_learn_move && matches!(outcome, Ok(MoveOutcome::Done { .. })) {
+                        let seed_hub = |snap: &crate::temper::Snapshot| {
+                            if let Some(hub) = gw.hubs.get(&key) {
+                                let mut latest = hub.latest.lock().unwrap_or_else(|e| e.into_inner());
+                                if latest.as_ref().is_none_or(|l| l.position < snap.position) {
+                                    gw.config.rules.observe(&key, &snap.body);
+                                    *latest = Some(snap.clone());
+                                }
                             }
+                        };
+                        // Learn right away, before anyone else can join, which stored player id this credential is.
+                        if learns {
+                            let hint_name = input.get("name").and_then(|v| v.as_str());
+                            if let Ok(snap) = gw.temper.read(&token, &app_id, &key.record, &key.id, None, Duration::from_secs(10)).await {
+                                seed_hub(&snap);
+                                if let Some(p) = gw.config.rules.learned(&key, &mv, &snap.body, before.as_ref(), hint_name) {
+                                    gw.identities.learn(&key.app, &subject, &p);
+                                    ack_player_id = Some(p);
+                                }
+                            }
+                        } else if let Some(pid) = ack_player_id.as_deref() {
+                            let has_in_latest = gw.hubs.get(&key).is_some_and(|hub| {
+                                let latest = hub.latest.lock().unwrap_or_else(|e| e.into_inner());
+                                latest.as_ref().is_some_and(|sn| crate::rules::Rules::has_player(&sn.body, pid))
+                            });
+                            if !has_in_latest {
+                                if let Ok(snap) = gw.temper.read(&token, &app_id, &key.record, &key.id, None, Duration::from_secs(10)).await {
+                                    seed_hub(&snap);
+                                }
+                            }
+                        }
+                        // Keep any previous display-name override in sync with the name submitted on open_room / join,
+                        // and rebroadcast room + lobby so stale overrides from earlier rooms can never flash or stick.
+                        if let (Some(pid), Some(trimmed)) = (ack_player_id.as_deref(), submit_name.as_deref()) {
+                            gw.config.rules.set_override(pid, trimmed);
+                            gw.hubs.rebroadcast(&key, &gw.config.rules);
+                            gw.hubs.rebroadcast(&RecordKey { app: key.app.clone(), record: "Lobby".into(), id: "global".into() }, &gw.config.rules);
                         }
                     }
                     let frame: Arc<str> = match outcome {
                         Ok(MoveOutcome::Done { position, body }) => {
-                            serde_json::json!({ "type": "ACK", "commandId": command_id, "position": position, "result": body }).to_string().into()
+                            let mut ack = serde_json::json!({ "type": "ACK", "commandId": command_id, "position": position, "result": body });
+                            if let Some(pid) = ack_player_id {
+                                ack["playerId"] = serde_json::Value::String(pid);
+                            }
+                            ack.to_string().into()
                         }
                         Ok(MoveOutcome::Refused { status, body }) => error_frame(Some(&command_id), status, body),
                         Err(e) => error_frame(Some(&command_id), 502, serde_json::Value::String(e)),

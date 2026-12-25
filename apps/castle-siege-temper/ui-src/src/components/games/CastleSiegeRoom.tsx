@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { GameConnection, type ConnectionStatus } from "@/lib/games/ws-client";
+import { GameConnection, PLAYER_NAME_MAX, type ConnectionStatus } from "@/lib/games/ws-client";
 import { applyServerEvent, canStart, initialView, lobbyAiSide, startLabel, isMyTurn, reconnectingNames, tickAnimation, type ClientView } from "@/lib/games/client";
 import { CASTLE_HP_PRESETS, resolveTeamName, TEAM_NAME_MAX, type MatchConfig, type RoomPlayer, type TeamIdT } from "@/lib/games/castle-siege/protocol";
 import type { WeaponId } from "@/lib/games/castle-siege/weapons";
@@ -84,14 +84,57 @@ function CopyLinkButton({ roomId }: { roomId: string }) {
   );
 }
 
-function PlayerRow({ p, owner, you }: { p: RoomPlayer; owner: boolean; you: boolean }) {
+function PlayerRow({ p, owner, you, onRename }: { p: RoomPlayer; owner: boolean; you: boolean; onRename?: (name: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const skipCommitRef = useRef(false);
+  const commit = (): void => {
+    if (skipCommitRef.current) {
+      skipCommitRef.current = false;
+      setDraft(null);
+      return;
+    }
+    if (draft === null) return;
+    const trimmed = draft.trim();
+    if (trimmed && trimmed !== p.name && onRename) onRename(trimmed);
+    setDraft(null);
+  };
   return (
     <li className="row-in flex items-center gap-2 px-3 py-2.5 sm:gap-2.5 sm:px-4">
       <span className={`h-2 w-2 shrink-0 rounded-full ${p.connected ? "" : "opacity-40"}`} style={{ background: p.connected ? "#34c759" : "var(--faint)" }} aria-hidden="true" />
-      <span className={`min-w-0 flex-1 truncate text-[16px] ${you ? "font-medium" : ""}`}>
-        {p.name}
-        {you ? <span className="ml-1.5 hidden text-[13px] font-normal text-muted sm:inline">You</span> : null}
-      </span>
+      {you && onRename ? (
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <input
+            aria-label="Your name"
+            value={draft ?? p.name}
+            maxLength={PLAYER_NAME_MAX}
+            placeholder="Your name"
+            onFocus={() => {
+              skipCommitRef.current = false;
+              setDraft(p.name);
+            }}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape") {
+                skipCommitRef.current = true;
+                setDraft(null);
+                e.currentTarget.blur();
+              }
+            }}
+            className="min-w-0 flex-1 rounded-lg bg-fill/60 px-1.5 py-0.5 text-[16px] font-medium outline-none transition-colors hover:bg-fill focus:bg-fill"
+          />
+          <svg viewBox="0 0 20 20" className="h-3.5 w-3.5 shrink-0 text-muted" fill="none" aria-hidden="true">
+            <path d="M13.5 3.5a2.12 2.12 0 0 1 3 3L7 16l-4 1 1-4 9.5-9.5Z" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span className="hidden shrink-0 text-[13px] font-normal text-muted sm:inline">You</span>
+        </div>
+      ) : (
+        <span className={`min-w-0 flex-1 truncate text-[16px] ${you ? "font-medium" : ""}`}>
+          {p.name}
+          {you ? <span className="ml-1.5 hidden text-[13px] font-normal text-muted sm:inline">You</span> : null}
+        </span>
+      )}
       {owner ? (
         <span className="inline-flex shrink-0 items-center text-muted" title="Room owner" aria-label="Room owner">
           <svg viewBox="0 0 20 20" className="h-4 w-4 sm:hidden" fill="currentColor" aria-hidden="true">
@@ -118,6 +161,7 @@ function TeamColumn({
   resolvedName,
   canRename,
   onRename,
+  onRenamePlayer,
   ai = false,
 }: {
   ai?: boolean;
@@ -128,6 +172,7 @@ function TeamColumn({
   resolvedName: string;
   canRename: boolean;
   onRename: (name: string) => void;
+  onRenamePlayer: (name: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = (): void => {
@@ -173,7 +218,7 @@ function TeamColumn({
       ) : (
         <ul className="divide-y divide-line">
           {players.map((p) => (
-            <PlayerRow key={p.userId} p={p} owner={p.userId === ownerId} you={p.userId === you} />
+            <PlayerRow key={p.userId} p={p} owner={p.userId === ownerId} you={p.userId === you} onRename={p.userId === you ? onRenamePlayer : undefined} />
           ))}
         </ul>
       )}
@@ -227,6 +272,7 @@ export function LobbyPhase({
   onToggleReady,
   onStart,
   onSetTeamName,
+  onSetPlayerName,
   onSetMatchConfig,
 }: {
   view: ClientView;
@@ -234,6 +280,7 @@ export function LobbyPhase({
   onToggleReady: () => void;
   onStart: () => void;
   onSetTeamName: (name: string) => void;
+  onSetPlayerName: (name: string) => void;
   onSetMatchConfig: (patch: MatchConfigPatch) => void;
 }) {
   const s = view.state;
@@ -245,8 +292,8 @@ export function LobbyPhase({
           <div className="rise">
             <h1 className="text-gradient mb-4 pb-1 text-[34px] font-semibold leading-[1] tracking-[-0.04em] sm:mb-6 sm:text-[52px]">Castle Siege</h1>
             <div className="grid grid-cols-2 gap-3 sm:gap-5">
-              <TeamColumn team="A" players={s.players.filter((p) => p.team === "A")} ownerId={s.ownerId} you={view.you} resolvedName={resolveTeamName(s, "A")} canRename={me?.team === "A"} onRename={onSetTeamName} ai={aiSide === "A"} />
-              <TeamColumn team="B" players={s.players.filter((p) => p.team === "B")} ownerId={s.ownerId} you={view.you} resolvedName={resolveTeamName(s, "B")} canRename={me?.team === "B"} onRename={onSetTeamName} ai={aiSide === "B"} />
+              <TeamColumn team="A" players={s.players.filter((p) => p.team === "A")} ownerId={s.ownerId} you={view.you} resolvedName={resolveTeamName(s, "A")} canRename={me?.team === "A"} onRename={onSetTeamName} onRenamePlayer={onSetPlayerName} ai={aiSide === "A"} />
+              <TeamColumn team="B" players={s.players.filter((p) => p.team === "B")} ownerId={s.ownerId} you={view.you} resolvedName={resolveTeamName(s, "B")} canRename={me?.team === "B"} onRename={onSetTeamName} onRenamePlayer={onSetPlayerName} ai={aiSide === "B"} />
             </div>
             <MatchSettings config={s.matchConfig} isOwner={isOwner} onChange={onSetMatchConfig} />
             {me ? (
@@ -364,6 +411,9 @@ export function CastleSiegeRoom({ roomId }: { roomId: string }) {
   const setTeamName = (name: string): void => {
     connRef.current?.send({ type: "set_team_name", name });
   };
+  const setPlayerName = (name: string): void => {
+    connRef.current?.setPlayerName(name);
+  };
   const start = (): void => {
     gameAudio().unlock();
     connRef.current?.send({ type: "START_GAME" });
@@ -375,21 +425,24 @@ export function CastleSiegeRoom({ roomId }: { roomId: string }) {
 
   const reconnecting = status === "reconnecting" || status === "authenticating" && s !== null;
   const others = reconnectingNames(view);
+  const inArena = Boolean(s && s.phase !== "lobby");
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 pb-8 pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-8 sm:pt-8">
-      <header className="rise mb-4 flex items-center gap-2 sm:mb-6">
-        <button type="button" onClick={leave} className="group inline-flex items-center gap-1 rounded-full py-1 pr-2 text-[15px] text-accent transition-opacity hover:opacity-80">
-          <svg viewBox="0 0 20 20" className="h-4 w-4 transition-transform duration-500 ease-out-expo group-hover:-translate-x-0.5" fill="none" aria-hidden="true">
-            <path d="M12.5 4.5 7 10l5.5 5.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          Leave
-        </button>
-        <div className="flex-1" />
-        <CopyLinkButton roomId={roomId} />
-        <MuteButton />
-        <StatusDot status={status} />
-      </header>
+    <main className={inArena ? "fixed inset-0 h-dvh w-full overflow-hidden bg-[#0E1230]" : "mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 pb-8 pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-8 sm:pt-8"}>
+      {!inArena ? (
+        <header className="rise mb-4 flex items-center gap-2 sm:mb-6">
+          <button type="button" onClick={leave} className="group inline-flex items-center gap-1 rounded-full py-1 pr-2 text-[15px] text-accent transition-opacity hover:opacity-80">
+            <svg viewBox="0 0 20 20" className="h-4 w-4 transition-transform duration-500 ease-out-expo group-hover:-translate-x-0.5" fill="none" aria-hidden="true">
+              <path d="M12.5 4.5 7 10l5.5 5.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            Leave
+          </button>
+          <div className="flex-1" />
+          <CopyLinkButton roomId={roomId} />
+          <MuteButton />
+          <StatusDot status={status} />
+        </header>
+      ) : null}
 
       <div className={`pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.5rem)] z-30 flex justify-center transition-all duration-500 ease-out-expo ${reconnecting ? "translate-y-0 opacity-100" : "-translate-y-3 opacity-0"}`} aria-live="polite">
         <span className="glass-pop inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[14px] font-medium">
@@ -410,7 +463,7 @@ export function CastleSiegeRoom({ roomId }: { roomId: string }) {
           <span className="h-6 w-6 animate-spin rounded-full border-2 border-line-strong border-t-accent" aria-label="Loading" />
         </div>
       ) : s.phase === "lobby" ? (
-        <LobbyPhase view={view} onSwitchTeam={switchTeam} onToggleReady={toggleReady} onStart={start} onSetTeamName={setTeamName} onSetMatchConfig={setMatchConfig} />
+        <LobbyPhase view={view} onSwitchTeam={switchTeam} onToggleReady={toggleReady} onStart={start} onSetTeamName={setTeamName} onSetPlayerName={setPlayerName} onSetMatchConfig={setMatchConfig} />
       ) : (
         <div className="relative flex flex-1 flex-col">
           {others.length > 0 ? (

@@ -97,10 +97,12 @@ pub struct Hubs {
     reader: Mutex<Option<(String, u64)>>,
 }
 
-/// Counts each player's open sockets per record, so presence moves fire on the first open and the last close only.
+/// Counts each player's open sockets per record, so presence moves fire on the first open and the last close only,
+/// and serializes connect/disconnect HTTP moves per (record, subject) so an older disconnect can never outrun a newer connect.
 #[derive(Default)]
 pub struct Presence {
     open: Mutex<HashMap<(RecordKey, String), usize>>,
+    locks: Mutex<HashMap<(RecordKey, String), Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Presence {
@@ -127,12 +129,25 @@ impl Presence {
             None => false,
         }
     }
+    pub fn is_open(&self, key: &RecordKey, subject: &str) -> bool {
+        let m = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        m.get(&(key.clone(), subject.to_string())).copied().unwrap_or(0) > 0
+    }
+    pub fn lock_for(&self, key: &RecordKey, subject: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.locks.lock().unwrap_or_else(|e| e.into_inner());
+        if locks.len() > 256 {
+            let open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+            locks.retain(|k, v| open.contains_key(k) || Arc::strong_count(v) > 1);
+        }
+        locks.entry((key.clone(), subject.to_string())).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone()
+    }
 }
 
-pub fn snapshot_frame(key: &RecordKey, snap: &Snapshot, reason: &str) -> Arc<str> {
+pub fn snapshot_frame(key: &RecordKey, snap: &Snapshot, rules: &crate::rules::Rules, reason: &str) -> Arc<str> {
+    let data = rules.rewrite_body(key, &snap.body);
     serde_json::json!({
         "type": "SNAPSHOT", "record": key.record, "id": key.id, "position": snap.position,
-        "data": snap.body, "serverTime": now_millis(), "reason": reason,
+        "data": data, "serverTime": now_millis(), "reason": reason,
     })
     .to_string()
     .into()
@@ -183,6 +198,19 @@ impl Hubs {
         false
     }
 
+    pub fn get(&self, key: &RecordKey) -> Option<Arc<Hub>> {
+        self.map.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned()
+    }
+
+    pub fn rebroadcast(&self, key: &RecordKey, rules: &crate::rules::Rules) {
+        let Some(hub) = self.get(key) else { return };
+        let snap = hub.latest.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(snap) = snap {
+            let frame = snapshot_frame(key, &snap, rules, "commit");
+            let _ = hub.tx.send(Frame::plain(None, frame));
+        }
+    }
+
     pub fn active(&self) -> usize {
         self.map.lock().map(|m| m.len()).unwrap_or(0)
     }
@@ -204,8 +232,8 @@ async fn watch(gw: Shared, hub: Arc<Hub>) {
         match gw.temper.read(&token, &app_id, &hub.key.record, &hub.key.id, Some(last + 1), wait).await {
             Ok(snap) if snap.position > last => {
                 last = snap.position;
-                let frame = snapshot_frame(&hub.key, &snap, "commit");
                 gw.config.rules.observe(&hub.key, &snap.body);
+                let frame = snapshot_frame(&hub.key, &snap, &gw.config.rules, "commit");
                 let closed = gw.config.rules.closed_code(&hub.key, &snap.body);
                 *hub.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(snap);
                 let _ = hub.tx.send(Frame::plain(None, frame));

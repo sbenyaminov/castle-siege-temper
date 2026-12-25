@@ -224,9 +224,13 @@ function WindGlyph() {
 
 export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleSiegeArenaProps) {
   const s = view.state;
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<ArenaRenderer | null>(null);
+  const [vv, setVv] = useState<{ height: number; offsetTop: number } | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const canFullscreen = typeof document !== "undefined" && Boolean(document.fullscreenEnabled);
   const dragRef = useRef<Drag | null>(null);
   const aimThrottleRef = useRef<AimStreamThrottle | null>(null);
   const aimTrailingRef = useRef<number | null>(null);
@@ -307,6 +311,100 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
       rendererRef.current = null;
     };
   }, [hasState]);
+
+  // Lock document scroll & theme-color while the arena is mounted, and keep root synced to visualViewport on iOS.
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    html.setAttribute("data-cs-arena", "true");
+    body.setAttribute("data-cs-arena", "true");
+
+    let themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    let createdMeta = false;
+    const prevThemeColor = themeMeta?.getAttribute("content") ?? null;
+    if (!themeMeta) {
+      themeMeta = document.createElement("meta");
+      themeMeta.name = "theme-color";
+      document.head.appendChild(themeMeta);
+      createdMeta = true;
+    }
+    themeMeta.setAttribute("content", "#0E1230");
+
+    const updateViewport = (): void => {
+      const vp = window.visualViewport;
+      if (vp) {
+        const nextH = Math.round(vp.height);
+        const nextTop = Math.round(vp.offsetTop);
+        setVv((prev) => (prev && prev.height === nextH && prev.offsetTop === nextTop ? prev : { height: nextH, offsetTop: nextTop }));
+      } else {
+        setVv(null);
+      }
+    };
+    const syncAndNudge = (): void => {
+      updateViewport();
+      window.scrollTo(0, 1);
+    };
+
+    syncAndNudge();
+    const vp = window.visualViewport;
+    vp?.addEventListener("resize", syncAndNudge);
+    vp?.addEventListener("scroll", updateViewport);
+    window.addEventListener("orientationchange", syncAndNudge);
+    window.addEventListener("resize", updateViewport);
+
+    return () => {
+      html.removeAttribute("data-cs-arena");
+      body.removeAttribute("data-cs-arena");
+      if (createdMeta) {
+        themeMeta?.remove();
+      } else if (themeMeta) {
+        if (prevThemeColor !== null) themeMeta.setAttribute("content", prevThemeColor);
+        else themeMeta.removeAttribute("content");
+      }
+      vp?.removeEventListener("resize", syncAndNudge);
+      vp?.removeEventListener("scroll", updateViewport);
+      window.removeEventListener("orientationchange", syncAndNudge);
+      window.removeEventListener("resize", updateViewport);
+    };
+  }, []);
+
+  // Block rubber-band scroll and iOS pinch-zoom gestures on the arena root, except inside the scrollable guide body.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!hasState || !root) return;
+    const onTouchMove = (e: TouchEvent): void => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('[data-guide-scroll="true"]')) return;
+      if (e.cancelable) e.preventDefault();
+    };
+    const onGestureStart = (e: Event): void => {
+      if (e.cancelable) e.preventDefault();
+    };
+    root.addEventListener("touchmove", onTouchMove, { passive: false });
+    root.addEventListener("gesturestart", onGestureStart, { passive: false });
+    return () => {
+      root.removeEventListener("touchmove", onTouchMove);
+      root.removeEventListener("gesturestart", onGestureStart);
+    };
+  }, [hasState]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onFsChange = (): void => setIsFullscreen(Boolean(document.fullscreenElement));
+    onFsChange();
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  const toggleFullscreen = useCallback((): void => {
+    if (typeof document === "undefined" || !document.fullscreenEnabled) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      const el = rootRef.current ?? document.documentElement;
+      void el.requestFullscreen?.().catch(() => {});
+    }
+  }, []);
 
   // Unlock Web Audio on the first gesture anywhere (iOS needs it inside a real gesture).
   useEffect(() => {
@@ -523,7 +621,17 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
   const canPickWeapon = myTeam !== null && s.phase === "playing";
 
   return (
-    <div className="fixed inset-0 z-20 h-[100dvh] w-full select-none overflow-hidden bg-[#0E1230]" style={{ touchAction: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" }}>
+    <div
+      ref={rootRef}
+      className="fixed inset-x-0 top-0 z-20 w-full select-none overflow-hidden bg-[#0E1230]"
+      style={{
+        height: vv ? `${vv.height}px` : "100dvh",
+        top: vv ? `${vv.offsetTop}px` : 0,
+        touchAction: "none",
+        WebkitUserSelect: "none",
+        WebkitTouchCallout: "none",
+      }}
+    >
       <div
         ref={wrapRef}
         className="absolute inset-0"
@@ -617,6 +725,27 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
           <button type="button" onClick={() => gameAudio().toggleMuted()} aria-label={muted ? "Sound off" : "Sound on"} aria-pressed={!muted} className="pointer-events-auto grid h-7 w-7 place-items-center rounded-full transition-transform duration-300 active:scale-90" style={glass}>
             <SoundIcon muted={muted} size={15} />
           </button>
+          {canFullscreen ? (
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+              aria-pressed={isFullscreen}
+              title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+              className="pointer-events-auto grid h-7 w-7 place-items-center rounded-full transition-transform duration-300 active:scale-90"
+              style={glass}
+            >
+              {isFullscreen ? (
+                <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M7.5 3.5V7.5H3.5M12.5 3.5V7.5H16.5M7.5 16.5V12.5H3.5M12.5 16.5V12.5H16.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M3.5 7.5V3.5H7.5M16.5 7.5V3.5H12.5M3.5 12.5V16.5H7.5M16.5 12.5V16.5H12.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -643,7 +772,7 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
       {guideOpen ? (
         <div
           className="pop absolute z-30 flex w-[340px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[18px] text-[12px] leading-[1.4]"
-          style={{ ...glass, right: "max(10px, env(safe-area-inset-right))", top: "calc(max(8px, env(safe-area-inset-top)) + 36px)", maxHeight: "calc(100dvh - 60px)", background: "rgba(18,20,40,0.84)", color: "#F4F1FF", boxShadow: "0 10px 34px rgba(0,0,0,0.3)" }}
+          style={{ ...glass, right: "max(10px, env(safe-area-inset-right))", top: "calc(max(8px, env(safe-area-inset-top)) + 36px)", maxHeight: vv ? `${Math.max(160, vv.height - 52)}px` : "calc(100dvh - 60px)", background: "rgba(18,20,40,0.84)", color: "#F4F1FF", boxShadow: "0 10px 34px rgba(0,0,0,0.3)" }}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between px-3 pb-1.5 pt-2.5">
@@ -673,7 +802,7 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
               </button>
             ))}
           </div>
-          <div className="overflow-y-auto px-3 pb-3" style={{ touchAction: "pan-y", WebkitOverflowScrolling: "touch" }}>
+          <div data-guide-scroll="true" className="overflow-y-auto px-3 pb-3" style={{ touchAction: "pan-y", WebkitOverflowScrolling: "touch" }}>
             {guideTab === "effects" ? (
               <div>
                 <div className="mb-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5">
@@ -760,9 +889,13 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
 
       {showTurnPill ? (
         <div className="pointer-events-none absolute left-1/2 z-10 -translate-x-1/2" style={{ bottom: canPickWeapon ? "calc(max(8px, env(safe-area-inset-bottom)) + 54px)" : "max(8px, env(safe-area-inset-bottom))" }}>
-          <span
+          <button
+            type="button"
             key={warn ? "warn-" + secondsLeft : "calm"}
-            className={"inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[11px] font-semibold tabular-nums" + (warn ? " cs-timer-pop" : "")}
+            onClick={() => rendererRef.current?.resetCamera()}
+            onPointerDown={(e) => e.stopPropagation()}
+            title="Center camera on active castle"
+            className={"pointer-events-auto inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[11px] font-semibold tabular-nums transition-transform duration-200 active:scale-95" + (warn ? " cs-timer-pop" : "")}
             style={warn ? { ...glass, background: "rgba(214,48,40,0.88)", border: "1px solid rgba(255,170,160,0.95)", color: "#FFFFFF" } : { ...glass, border: myTurn ? "1px solid rgba(242,179,61,0.75)" : glass.border }}
           >
             {myTurn ? (
@@ -772,7 +905,7 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
             )}
             <span className="max-w-[140px] truncate">{myTurn ? "Your turn" : s.turn?.shooterId === AI_SHOOTER_ID ? "AI" : (shooter?.name ?? names[s.turn?.team ?? "A"])}</span>
             {isAiTurn ? null : <span className={warn ? "font-bold" : "opacity-60"}>{clock(secondsLeft)}</span>}
-          </span>
+          </button>
         </div>
       ) : null}
 

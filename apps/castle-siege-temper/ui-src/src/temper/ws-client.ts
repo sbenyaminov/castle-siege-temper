@@ -27,9 +27,24 @@ export class TokenError extends Error {
 const APP = "castle-siege";
 const TOKEN_KEY = "cs-temper-token";
 const NAME_KEY = "cs-temper-name";
+export const PLAYER_NAME_MAX = 24;
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 type Fields = Record<string, Json>;
+
+export function getSavedPlayerName(): string {
+  if (typeof localStorage === "undefined") return "";
+  return (localStorage.getItem(NAME_KEY) ?? "").trim().slice(0, PLAYER_NAME_MAX);
+}
+
+export function setSavedPlayerName(name: string): string {
+  const trimmed = name.trim().slice(0, PLAYER_NAME_MAX);
+  if (typeof localStorage !== "undefined") {
+    if (trimmed) localStorage.setItem(NAME_KEY, trimmed);
+    else localStorage.removeItem(NAME_KEY);
+  }
+  return trimmed;
+}
 
 /** A guest credential from the gateway, kept in localStorage so a refresh is the same player. */
 export async function fetchGameToken(): Promise<{ token: string; subject: string }> {
@@ -43,7 +58,7 @@ export async function fetchGameToken(): Promise<{ token: string; subject: string
 }
 
 function displayName(subject: string): string {
-  const saved = localStorage.getItem(NAME_KEY);
+  const saved = getSavedPlayerName();
   if (saved) return saved;
   const name = "Guest " + subject.slice(-4).toUpperCase();
   localStorage.setItem(NAME_KEY, name);
@@ -191,7 +206,7 @@ export type GameConnectionOptions<K extends "game" | "lobby"> = {
 type Frame =
   | { type: "HELLO"; subject: string; serverTime: number }
   | { type: "SNAPSHOT"; record: string; id: string; position: number; data: { fields?: Fields } | null; serverTime: number; reason: string }
-  | { type: "ACK"; commandId: string; position: number }
+  | { type: "ACK"; commandId: string; position: number; playerId?: string }
   | { type: "ERROR"; commandId?: string | null; status: number; error: Json }
   | { type: "EPHEMERAL"; channel: string; from: string; data: Json }
   | { type: "PONG"; serverTime: number };
@@ -204,12 +219,17 @@ export class GameConnection<K extends "game" | "lobby"> {
   private retry = 0;
   private subject = "";
   private you: string | null = null;
+  private lastEmittedYou: string | null = null;
   private position = -1;
   private last: RoomState | null = null;
   private lastShotKey = "";
   private lastAimAt = Number.NEGATIVE_INFINITY;
   private lastAimWeapon: string | null = null;
   private joining = false;
+  private joinCommandId: string | null = null;
+  private joinedName: string | null = null;
+  private joinCommitPos = -1;
+  private lastHealConnectAt = 0;
   private readonly pending = new Map<string, { move: string; input: Record<string, Json> }>();
   /** players before my join/open_room, to tell which new row is me */
   private before: Set<string> | null = null;
@@ -228,6 +248,14 @@ export class GameConnection<K extends "game" | "lobby"> {
     const mv = toMove({ ...command, commandId } as Outgoing);
     this.pending.set(commandId, mv);
     this.raw({ type: "MOVE", commandId, move: mv.move, input: mv.input });
+    return commandId;
+  }
+
+  setPlayerName(name: string): string | null {
+    const trimmed = setSavedPlayerName(name);
+    if (!trimmed) return null;
+    const commandId = crypto.randomUUID().replace(/-/g, "");
+    this.raw({ type: "MOVE", commandId, move: "set_player_name", input: { name: trimmed } });
     return commandId;
   }
 
@@ -280,6 +308,11 @@ export class GameConnection<K extends "game" | "lobby"> {
     ws.onclose = (ev) => {
       if (this.ws !== ws) return;
       this.ws = null;
+      this.joining = false;
+      this.joinCommandId = null;
+      this.before = null;
+      this.joinedName = null;
+      this.joinCommitPos = -1;
       // 4409 (opened elsewhere), 4410 (room closed) and 4401 are terminal, as in the old client.
       if (this.closedByUser || TERMINAL_CLOSE_CODES.has(ev.code)) this.setStatus("closed");
       else this.reconnectLater();
@@ -303,12 +336,34 @@ export class GameConnection<K extends "game" | "lobby"> {
     try { f = JSON.parse(text) as Frame; } catch { return; }
     switch (f.type) {
       case "SNAPSHOT": return this.onSnapshot(f);
-      case "ACK":
+      case "ACK": {
         this.pending.delete(f.commandId);
+        const isJoinAck = f.commandId === this.joinCommandId;
+        if (isJoinAck) {
+          this.joinCommitPos = f.position;
+          this.joinCommandId = null;
+        }
+        if (typeof f.playerId === "string" && f.playerId && (isJoinAck || !this.you)) {
+          this.rememberYou(f.playerId);
+          if (this.last && this.last.players.some((p) => p.userId === this.you)) {
+            this.joinCommitPos = -1;
+            if (this.lastEmittedYou !== this.you) {
+              this.lastEmittedYou = this.you;
+              this.emit({ type: "STATE_SNAPSHOT", state: this.last, serverTime: Date.now(), you: this.you, reason: "sync" });
+            }
+          }
+        }
         return this.emit({ type: "ACK", commandId: f.commandId, version: f.position });
+      }
       case "ERROR": {
         if (f.commandId) this.pending.delete(f.commandId);
-        if (this.joining) this.joining = false;
+        if ((this.joining && !f.commandId) || (f.commandId != null && f.commandId === this.joinCommandId)) {
+          this.joining = false;
+          this.joinCommandId = null;
+          this.before = null;
+          this.joinedName = null;
+          this.joinCommitPos = -1;
+        }
         const { code, message } = errorOf(f.error, f.status);
         return this.emit(this.opts.kind === "lobby" ? { type: "ERROR", code, message } : { type: "ERROR", code, message, ...(f.commandId ? { commandId: f.commandId } : {}) });
       }
@@ -334,15 +389,44 @@ export class GameConnection<K extends "game" | "lobby"> {
     }
     if (!fields) {
       // The room does not exist yet: whoever opens its URL first creates it (the lobby only picks the code).
-      if (!this.joining) { this.joining = true; this.before = new Set(); this.sendRaw("open_room", { name: displayName(this.subject), lobby: "global", board: "global" }); }
+      if (!this.joining && !(this.joinCommitPos >= 0 && f.position < this.joinCommitPos)) {
+        this.joining = true;
+        this.before = new Set();
+        const name = displayName(this.subject);
+        this.joinedName = name;
+        this.joinCommandId = this.sendRaw("open_room", { name, lobby: "global", board: "global" });
+      }
       return;
     }
     const state = toRoomState(this.roomId, f.position, fields);
     this.identify(state, fields);
-    if (!this.you && !this.joining && state.phase === "lobby" && state.players.length < 8) {
-      this.joining = true;
-      this.before = new Set(state.players.map((p) => p.userId));
-      this.sendRaw("join", { name: displayName(this.subject) });
+    const inRoom = Boolean(this.you && state.players.some((p) => p.userId === this.you));
+    if (inRoom) {
+      this.joinCommitPos = -1;
+    }
+    const awaitingJoinCommit = this.joinCommitPos >= 0 && f.position < this.joinCommitPos;
+    if (state.phase === "lobby" && !inRoom && !awaitingJoinCommit) {
+      // If we briefly disconnected in the lobby, Temper's disconnect_apply removed our row from p_team/p_name.
+      // Clear any stale cached id and immediately re-join so we don't become a silent spectator.
+      this.joinCommitPos = -1;
+      if (this.you) {
+        this.you = null;
+        if (typeof localStorage !== "undefined") localStorage.removeItem("cs-temper-you:" + this.subject + ":" + this.roomId);
+      }
+      if (!this.joining && state.players.length < 8) {
+        this.joining = true;
+        this.before = new Set(state.players.map((p) => p.userId));
+        const name = displayName(this.subject);
+        this.joinedName = name;
+        this.joinCommandId = this.sendRaw("join", { name });
+      }
+    } else if (state.phase === "playing" && inRoom) {
+      // Self-heal if a race left this live socket marked offline in Temper (which skips us in team shooter rotation).
+      const me = state.players.find((p) => p.userId === this.you);
+      if (me && !me.connected && Date.now() - this.lastHealConnectAt > 2500) {
+        this.lastHealConnectAt = Date.now();
+        this.sendRaw("connect", {});
+      }
     }
     const shot = state.lastShot;
     const shotKey = shot ? shot.turnNumber + ":" + shot.firedAt : "";
@@ -350,32 +434,53 @@ export class GameConnection<K extends "game" | "lobby"> {
     if (!fresh && shot && shotKey !== this.lastShotKey && this.last !== null) {
       this.lastShotKey = shotKey;
       this.last = state;
+      this.lastEmittedYou = this.you;
       return this.emit({ type: "SHOT_RESOLVED", shot, state, serverTime: f.serverTime });
     }
     this.lastShotKey = shotKey;
     // Beats that change nothing the UI shows (Temper's downtime statuses) are not re-sent: that would cut animations.
-    if (!fresh && this.last && sameView(this.last, state)) { this.last = state; return; }
+    if (!fresh && this.last && sameView(this.last, state) && this.lastEmittedYou === this.you) { this.last = state; return; }
     this.last = state;
+    this.lastEmittedYou = this.you;
     this.emit({ type: "STATE_SNAPSHOT", state, serverTime: f.serverTime, you: this.you, reason: fresh ? "sync" : state.phase === "lobby" ? "lobby" : "start" });
   }
 
-  private sendRaw(move: string, input: Record<string, Json>): void {
+  private sendRaw(move: string, input: Record<string, Json>): string {
     const commandId = crypto.randomUUID().replace(/-/g, "");
     this.raw({ type: "MOVE", commandId, move, input });
+    return commandId;
+  }
+
+  private rememberYou(mine: string): void {
+    this.you = mine;
+    this.joining = false;
+    this.before = null;
+    this.joinedName = null;
+    if (typeof localStorage !== "undefined") localStorage.setItem("cs-temper-you:" + this.subject + ":" + this.roomId, mine);
   }
 
   /** Temper ids people by a keyed digest the client cannot compute: I am the owner I created, or the row my join added. */
   private identify(state: RoomState, f: Fields): void {
-    if (this.you && state.players.some((p) => p.userId === this.you)) return;
+    if (this.you && state.players.some((p) => p.userId === this.you)) {
+      this.joining = false;
+      this.before = null;
+      this.joinedName = null;
+      return;
+    }
     if (!this.before) return;
     const added = state.players.filter((p) => !this.before!.has(p.userId));
     const owner = str(opt(f.owner) ?? "");
-    const mine = this.before.size === 0 && owner ? owner : added.length === 1 ? added[0]!.userId : null;
+    let mine: string | null = null;
+    if (this.before.size === 0 && owner) {
+      mine = owner;
+    } else if (added.length === 1) {
+      mine = added[0]!.userId;
+    } else if (added.length > 1 && this.joinedName) {
+      const byName = added.filter((p) => p.name === this.joinedName);
+      if (byName.length === 1) mine = byName[0]!.userId;
+    }
     if (!mine) return;
-    this.you = mine;
-    this.joining = false;
-    this.before = null;
-    localStorage.setItem("cs-temper-you:" + this.subject + ":" + this.roomId, mine);
+    this.rememberYou(mine);
   }
 }
 
