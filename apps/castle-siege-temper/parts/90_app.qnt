@@ -37,7 +37,7 @@ module castle_siege {
   // It holds physics (fixed-point ballistics), bot (the AI's aim), weather (seeded effect dice) and turns (next-shooter
   // rotation). source_hash pins the exact source admission proved and compiled.
   pure val modules: List[ModuleDecl] = [
-    { name: "castle_engine", source_hash: "c17a1702f95c505f42593d0ab5a368e84a5b7fbcb78ae6b141dc8da06a9cdb98", form: PureModule, input: "EngineIn", answer: "EngineOut", constraints: [] },
+    { name: "castle_engine", source_hash: "7def3ba88848b50ab5f6ade865397a7303e12a726416e8236340d2b4ff8327ee", form: PureModule, input: "EngineIn", answer: "EngineOut", constraints: [] },
   ]
   pure val roles: List[str] = ["owner"]
   pure val statements: List[Statement] = [

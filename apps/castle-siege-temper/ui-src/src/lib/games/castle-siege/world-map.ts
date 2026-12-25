@@ -120,13 +120,13 @@ export function isValidMapConfig(c: WorldMapConfig): boolean {
  * Twin-Tower Castle hit zones:
  *  - tower: the tall front / back stone towers (0.75× glancing hit)
  *  - roof:  the tower rooftop battlements / spires (1.0× standard hit)
- *  - core:  the lower center keep + portcullis courtyard between the towers (1.5× CORE CRIT)
+ *  - core:  the lower center keep + portcullis courtyard between the towers (2.0× CORE CRIT)
  */
 export type CastlePart = "tower" | "roof" | "core";
 export type DamageStage = "intact" | "cracked" | "burning" | "rubble";
 
 export const CASTLE_MAX_HP = 300;
-export const PART_MULTIPLIER: Readonly<Record<CastlePart, number>> = { tower: 0.75, roof: 1.0, core: 1.5 };
+export const PART_MULTIPLIER: Readonly<Record<CastlePart, number>> = { tower: 0.75, roof: 1.0, core: 2.0 };
 
 /** Each tower (including its roof) width. */
 export const TOWER_W = 72;
@@ -170,7 +170,7 @@ export type CastleDef = {
   readonly frontRoof: Rect;
   /** Back tower rooftop battlements / spire (1.0× standard hit). */
   readonly backRoof: Rect;
-  /** Lower center keep + portcullis courtyard between the two towers (1.5× CORE CRIT). */
+  /** Lower center keep + portcullis courtyard between the two towers (2.0× CORE CRIT). */
   readonly core: Rect;
   /** Per-weapon firing origins, each cleanly outside this castle's own hitboxes. */
   readonly origins: Readonly<Record<WeaponOriginId, Point>>;
@@ -505,27 +505,64 @@ export function hazardsOf(ev: WorldEvent): TurnHazards {
   return NO_HAZARDS;
 }
 
+/** Floating charged sky bubble during Lightning Storm: shooting through boosts speed and stacks 2× damage. */
+export type LightningBubble = { readonly x: number; readonly y: number; readonly radius: number };
+export const LIGHTNING_BUBBLE_RADIUS = 28;
+export const LIGHTNING_SPEED_BOOST = 1.15;
+export const LIGHTNING_DAMAGE_MULTIPLIER = 2;
+
+/**
+ * Deterministic Lightning Storm sky bubbles (bit-for-bit identical to Rust castle_engine.rs make_lightning_bubbles):
+ * 3–5 well-spaced bubbles floating symmetrically across the 2600px river valley sky.
+ */
+export function makeLightningBubbles(rng: Rng): LightningBubble[] {
+  const count = 3 + Math.floor(rng.next() * 3);
+  const bubbles: LightningBubble[] = [];
+  for (let i = 0; i < count; i++) {
+    let placedX = 0;
+    let placedY = 0;
+    let placed = false;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const x = 620 + rng.next() * 1360;
+      const y = 75 + rng.next() * 220;
+      if (bubbles.every((o) => Math.abs(x - o.x) >= 160 && (x - o.x) * (x - o.x) + (y - o.y) * (y - o.y) >= 200 * 200)) {
+        placedX = x;
+        placedY = y;
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      const denom = count > 1 ? count - 1 : 1;
+      placedX = 660 + (i / denom) * 1280;
+      placedY = 95 + ((i * 73) % 175);
+    }
+    bubbles.push({ x: Math.round(placedX), y: Math.round(placedY), radius: LIGHTNING_BUBBLE_RADIUS });
+  }
+  return bubbles;
+}
+
 /**
  * Sky weather (RoomState.skyWeather), lasting a random 2–3 full rounds:
  *  - clear
- *  - blood_moon: low gravity (gravity × BLOOD_MOON_GRAVITY_SCALE)
+ *  - blood_moon: gentle upward anti-gravity (gravity × BLOOD_MOON_GRAVITY_SCALE)
  *  - dark_moon: heavy gravity (gravity × DARK_MOON_GRAVITY_SCALE)
  *  - heavy_storm: extra air drag, heavy on light Ballista Arrows, minimal on heavy Catapult Boulders
+ *  - lightning_storm: floating sky lightning bubbles that boost speed (1.15×) and stack 2× damage
  */
 export type SkyWeather =
   | { readonly kind: "clear" }
-  | { readonly kind: "blood_moon"; readonly turnsLeft: number }
-  | { readonly kind: "dark_moon"; readonly turnsLeft: number }
-  | { readonly kind: "heavy_storm"; readonly turnsLeft: number };
+  | { readonly kind: "blood_moon" | "dark_moon" | "heavy_storm"; readonly turnsLeft: number }
+  | { readonly kind: "lightning_storm"; readonly turnsLeft: number; readonly bubbles: readonly LightningBubble[] };
 
-export const NO_SKY_WEATHER: SkyWeather = { kind: "clear" };
-/** Blood Moon: noticeably floatier, longer arcs. */
-export const BLOOD_MOON_GRAVITY_SCALE = 0.55;
+export const NO_SKY_WEATHER = { kind: "clear" } as const satisfies SkyWeather;
+/** Blood Moon: gentle upward anti-gravity so shots curve upward instead of dropping. */
+export const BLOOD_MOON_GRAVITY_SCALE = -0.30;
 /** Dark Moon: noticeably heavier, steeper drops. */
 export const DARK_MOON_GRAVITY_SCALE = 1.55;
 
 export type SkyWeatherKind = Exclude<SkyWeather["kind"], "clear">;
-export const SKY_WEATHER_KINDS: readonly SkyWeatherKind[] = ["blood_moon", "dark_moon", "heavy_storm"];
+export const SKY_WEATHER_KINDS: readonly SkyWeatherKind[] = ["blood_moon", "dark_moon", "heavy_storm", "lightning_storm"];
 
 /** Gravity multiplier of the current sky (1 in normal weather). */
 export function skyGravityMultiplier(sky: SkyWeather | undefined): number {
@@ -538,14 +575,14 @@ export function skyGravityMultiplier(sky: SkyWeather | undefined): number {
 
 /**
  * At most ONE global effect is active at any moment: tornado, River Dragon (both in RoomState.worldEvent), or Blood
- * Moon, Dark Moon or Heavy Storm (RoomState.skyWeather). Arcane Mist is per-team and is the only thing that may overlap.
+ * Moon, Dark Moon, Heavy Storm, or Lightning Storm (RoomState.skyWeather). Arcane Mist is per-team and is the only thing that may overlap.
  * Every global effect lasts a random 2–3 full rounds (the dragon leaves early when hit) and is immediately replaced, at
  * the round boundary, by a DIFFERENT random effect: the same effect never comes twice in a row.
  */
 export type GlobalEffectKind = "tornado" | "dragon" | SkyWeatherKind;
-export const GLOBAL_EFFECT_KINDS: readonly GlobalEffectKind[] = ["tornado", "dragon", "blood_moon", "dark_moon", "heavy_storm"];
+export const GLOBAL_EFFECT_KINDS: readonly GlobalEffectKind[] = ["tornado", "dragon", "blood_moon", "dark_moon", "heavy_storm", "lightning_storm"];
 /** Relative spawn weights of the global effects. */
-export const GLOBAL_EFFECT_WEIGHTS: Readonly<Record<GlobalEffectKind, number>> = { tornado: 3, dragon: 2, blood_moon: 2, dark_moon: 2, heavy_storm: 2 };
+export const GLOBAL_EFFECT_WEIGHTS: Readonly<Record<GlobalEffectKind, number>> = { tornado: 3, dragon: 2, blood_moon: 2, dark_moon: 2, heavy_storm: 2, lightning_storm: 3 };
 /** Chance that a match opens with a global effect already active (otherwise the first one starts after round 1). */
 /** With effects on, turn 1 ALWAYS opens with a global effect (announced right after the wind). */
 export const OPENING_EFFECT_CHANCE = 1;
@@ -570,7 +607,7 @@ export function activeGlobalEffect(w: Pick<WeatherSlots, "worldEvent" | "skyWeat
 
 /** Cooldown after a global effect ends (expired or, for the dragon, hit): it may not be the next effect. */
 export function cooldownAfterEnd(c: WeatherCooldown, kind: GlobalEffectKind): WeatherCooldown {
-  const sky = kind === "blood_moon" || kind === "dark_moon" || kind === "heavy_storm";
+  const sky = kind === "blood_moon" || kind === "dark_moon" || kind === "heavy_storm" || kind === "lightning_storm";
   return {
     tornado: kind === "tornado" ? TORNADO_COOLDOWN_TURNS : c.tornado,
     sky: GLOBAL_REST_TURNS,
@@ -584,6 +621,7 @@ export function makeGlobalEffect(kind: GlobalEffectKind, rng: Rng): { worldEvent
   const turnsLeft = rollEventTurns(rng);
   if (kind === "tornado") return { worldEvent: { kind: "tornado", turnsLeft, vortex: makeVortex(rng) }, skyWeather: NO_SKY_WEATHER };
   if (kind === "dragon") return { worldEvent: { kind: "dragon", turnsLeft, dragon: makeDragonBlocker(rng) }, skyWeather: NO_SKY_WEATHER };
+  if (kind === "lightning_storm") return { worldEvent: NO_WORLD_EVENT, skyWeather: { kind: "lightning_storm", turnsLeft, bubbles: makeLightningBubbles(rng) } };
   return { worldEvent: NO_WORLD_EVENT, skyWeather: { kind, turnsLeft } };
 }
 
@@ -635,7 +673,7 @@ export function advanceWeather(w: WeatherSlots, completedTurn: number, rng: Rng)
     }
   } else if (skyWeather.kind !== "clear") {
     const left = tick(skyWeather.turnsLeft);
-    if (left >= 1) skyWeather = { ...skyWeather, turnsLeft: left };
+    if (left >= 1) skyWeather = skyWeather.kind === "lightning_storm" ? { ...skyWeather, turnsLeft: left } : { ...skyWeather, turnsLeft: left };
     else {
       cooldown = cooldownAfterEnd(cooldown, skyWeather.kind);
       skyWeather = NO_SKY_WEATHER;

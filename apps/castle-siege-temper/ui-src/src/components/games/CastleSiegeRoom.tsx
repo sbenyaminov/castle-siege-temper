@@ -428,7 +428,19 @@ export function CastleSiegeRoom({ roomId }: { roomId: string }) {
   const inArena = Boolean(s && s.phase !== "lobby");
 
   return (
-    <main className={inArena ? "fixed inset-0 h-dvh w-full overflow-hidden bg-[#0E1230]" : "mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 pb-8 pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-8 sm:pt-8"}>
+    <main
+      className={inArena ? "fixed inset-0 h-dvh w-full overflow-hidden bg-[#0E1230]" : "mx-auto flex min-h-dvh w-full max-w-5xl flex-col sm:px-8"}
+      style={
+        inArena
+          ? undefined
+          : {
+              paddingTop: "calc(env(safe-area-inset-top, 0px) + 1.5rem)",
+              paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 2rem)",
+              paddingLeft: "calc(env(safe-area-inset-left, 0px) + 1rem)",
+              paddingRight: "calc(env(safe-area-inset-right, 0px) + 1rem)",
+            }
+      }
+    >
       {!inArena ? (
         <header className="rise mb-4 flex items-center gap-2 sm:mb-6">
           <button type="button" onClick={leave} className="group inline-flex items-center gap-1 rounded-full py-1 pr-2 text-[15px] text-accent transition-opacity hover:opacity-80">

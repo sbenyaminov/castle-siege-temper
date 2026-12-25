@@ -26,8 +26,10 @@ import {
   funnelHalfWidth,
   hazardsOf,
   dragonPatrolAt,
+  LIGHTNING_DAMAGE_MULTIPLIER,
   type DragonBlocker,
   type EffectView,
+  type LightningBubble,
   RIVER,
   RIVER_CENTER_X,
   ROOF_H,
@@ -183,13 +185,16 @@ type Phase = "aim" | "flight" | "retaliate" | "settle" | "over";
 type Retaliation = { shooter: TeamId; t: number; fired: boolean; hit: boolean; fromX: number; fromY: number; hpBefore: number };
 type Particle = { x: number; y: number; vx: number; vy: number; life: number; maxLife: number; size: number; color: string; kind: "debris" | "smoke" | "ember" | "spark" | "drop" | "dust"; rot: number; vr: number; grav: number };
 type CrewPos = { mage: number; knight: number; ranger: number };
-type ImpactBurst = { x: number; y: number; age: number; life: number; weapon: WeaponId | "splash" | "coreflash" | "burnflash" | "critflash"; big: boolean };
+type ImpactBurst = { x: number; y: number; age: number; life: number; weapon: WeaponId | "splash" | "coreflash" | "burnflash" | "critflash" | "lightningflash"; big: boolean };
 type FloatText = { x: number; y: number; text: string; color: string; age: number; big: boolean };
 type CastleFx = { cracks: number; notches: number[]; scorch: { x: number; y: number; r: number }[]; rubbleT: number };
 type Aim = { angleDeg: number; power: number; dir: 1 | -1 };
 /** depth (cos θ) is set while the tornado holds the shot: > 0 in front of the funnel, < 0 behind it. */
-type FlightFrame = { readonly x: number; readonly y: number; readonly vx: number; readonly vy: number; readonly spin?: number; readonly depth?: number; readonly theta?: number };
-type Flight = { readonly frames: readonly FlightFrame[]; readonly vortexHits: readonly number[]; readonly ejectIdx: number; readonly shot: ShotRecord; readonly impact: Point };
+type FlightFrame = { readonly x: number; readonly y: number; readonly vx: number; readonly vy: number; readonly spin?: number; readonly depth?: number; readonly theta?: number; readonly lightningLevel?: number };
+type LightningEvent = { readonly step: number; readonly bubbleIdx: number; readonly x: number; readonly y: number; readonly level: number };
+type LightningBolt = { readonly x: number; readonly y: number; age: number; readonly dur: number; readonly seed: number; readonly level: number };
+type PoppedBubble = { age: number; readonly level: number };
+type Flight = { readonly frames: readonly FlightFrame[]; readonly vortexHits: readonly number[]; readonly ejectIdx: number; readonly lightningEvents: readonly LightningEvent[]; readonly lightningHits: number; readonly shot: ShotRecord; readonly impact: Point };
 /** An effect that arrives or departs (center-camera announcement): a global effect or a team's Arcane Mist. */
 export type { AnnounceKind, AnnounceMode };
 /** Showcase lengths (s), from the shared pacing config: arrivals, departures, and the beats around them. */
@@ -200,7 +205,7 @@ const BETWEEN_S = GAME_PACING.BETWEEN_EVENTS_MS / 1000;
 /** Arrival / departure animation length inside a showcase (s). */
 const FX_IN_S = 1.4;
 type WorldEventKind = "none" | "tornado" | "dragon";
-type SkyWeatherKind = "none" | "bloodmoon" | "darkmoon" | "storm";
+type SkyWeatherKind = "none" | "bloodmoon" | "darkmoon" | "storm" | "lightning";
 
 type Game = {
   world: World;
@@ -226,6 +231,11 @@ type Game = {
   firedAt: number;
   vortexSfxIdx: number;
   ejectSfxIdx: number;
+  lightningEventIdx: number;
+  lightningBubbles: LightningBubble[];
+  lightningBolts: LightningBolt[];
+  lightningFlash: number;
+  poppedBubbles: Map<number, PoppedBubble>;
   showcase: (ShowItem & { t: number; dur: number; key: number; cam: boolean }) | null;
   /** Departures first, then arrivals; played one by one at the map center, BETWEEN_S apart. */
   showQueue: ShowItem[];
@@ -276,8 +286,8 @@ type Game = {
   skipTurns: Record<TeamId, number>;
   banner: string;
   bannerT: number;
-  /** Recent projectile positions; sw = held by the tornado (that stretch is drawn by the depth-layered swirl ribbon). */
-  trail: { x: number; y: number; sw: boolean }[];
+  /** Recent projectile positions; sw = held by the tornado (that stretch is drawn by the depth-layered swirl ribbon); ll = lightning stack level. */
+  trail: { x: number; y: number; sw: boolean; ll?: number }[];
   winner: TeamId | null;
   time: number;
   dragonX: number;
@@ -409,6 +419,11 @@ export function createArenaRenderer(
     firedAt: first.animation?.shot.firedAt ?? first.state.lastShot?.firedAt ?? -1,
     vortexSfxIdx: -1,
     ejectSfxIdx: -1,
+    lightningEventIdx: 0,
+    lightningBubbles: [],
+    lightningBolts: [],
+    lightningFlash: 0,
+    poppedBubbles: new Map(),
     showcase: null,
     showQueue: [],
     windAnnounced: false,
@@ -492,7 +507,11 @@ export function createArenaRenderer(
       if (on) g.worldEvent = kind;
       else if (g.worldEvent === kind) g.worldEvent = "none";
     } else {
-      const w: SkyWeatherKind = kind === "blood_moon" ? "bloodmoon" : kind === "dark_moon" ? "darkmoon" : "storm";
+      const w: SkyWeatherKind =
+        kind === "blood_moon" ? "bloodmoon"
+        : kind === "dark_moon" ? "darkmoon"
+        : kind === "heavy_storm" ? "storm"
+        : "lightning";
       if (on) g.weather = w;
       else if (g.weather === w) g.weather = "none";
     }
@@ -511,7 +530,10 @@ export function createArenaRenderer(
       else if (item.kind === "dark_moon") play("dark_moon", 0.95);
       else if (item.kind === "mist") play("mist_in", 0.9);
       else if (item.kind === "wind") play("wind_gust", 1);
-      else play("weather_shift", 0.9);
+      else if (item.kind === "lightning_storm") {
+        play("weather_shift", 0.8);
+        play("lightning_strike", 0.65);
+      } else play("weather_shift", 0.9);
       if (item.kind === "dragon") play("dragon_hit", 0.4);
       if (item.kind === "tornado") play("vortex_eject", 0.5);
     } else play("effect_out", 0.85);
@@ -564,6 +586,8 @@ export function createArenaRenderer(
     const pts = sampleTrajectory(input, { everySteps: 1 });
     let entered = -1;
     let ejectIdx = -1;
+    const lightningEvents: LightningEvent[] = [];
+    let maxLightningLevel = 0;
     // The exact physics path (no blending): the projectile's heading always matches the curve it is drawn along.
     const shown = pts;
     const frames: FlightFrame[] = pts.map((p0i, i) => {
@@ -574,11 +598,30 @@ export function createArenaRenderer(
       const b = i === 0 ? next : p;
       if (p0i.swirl && entered < 0) entered = i;
       if (!p0i.swirl && entered >= 0 && ejectIdx < 0) ejectIdx = i;
-      const f: FlightFrame = { x: p.x, y: p.y, vx: (b.x - a.x) * 60, vy: (b.y - a.y) * 60 };
+      if (p0i.lightningHit) {
+        lightningEvents.push({
+          step: i,
+          bubbleIdx: p0i.lightningHit.bubbleIdx,
+          x: p0i.lightningHit.x,
+          y: p0i.lightningHit.y,
+          level: p0i.lightningHit.level,
+        });
+      }
+      const ll = p0i.lightningLevel ?? 0;
+      if (ll > maxLightningLevel) maxLightningLevel = ll;
+      const f: FlightFrame = { x: p.x, y: p.y, vx: (b.x - a.x) * 60, vy: (b.y - a.y) * 60, ...(ll > 0 ? { lightningLevel: ll } : {}) };
       if (p0i.swirl) return { ...f, spin: 1, depth: p0i.swirl.depth, theta: p0i.swirl.theta };
       return entered >= 0 ? { ...f, spin: 1 } : f;
     });
-    g.flight = { frames, vortexHits: entered >= 0 ? [entered] : [], ejectIdx, shot, impact: { x: shot.impactX, y: shot.impactY } };
+    g.flight = {
+      frames,
+      vortexHits: entered >= 0 ? [entered] : [],
+      ejectIdx,
+      lightningEvents,
+      lightningHits: Math.max(lightningEvents.length, maxLightningLevel),
+      shot,
+      impact: { x: shot.impactX, y: shot.impactY },
+    };
     g.flightShooter = shot.team;
     g.flightWeapon = shot.weapon;
     g.weapons[shot.team] = shot.weapon;
@@ -586,6 +629,7 @@ export function createArenaRenderer(
     g.flightT = 0;
     g.vortexSfxIdx = -1;
     g.ejectSfxIdx = -1;
+    g.lightningEventIdx = 0;
     g.phase = "flight";
     g.phaseT = 0;
     g.follow = true;
@@ -621,13 +665,65 @@ export function createArenaRenderer(
   const c0x = (team: TeamId): number => g.world.castles[team].keep.x + KEEP_W / 2;
   const c0y = (team: TeamId): number => Math.max(70, towerRoofY(g.world.castles[team]) - TOWER_ROOF_H - 50);
 
+  const triggerLightningStrike = (ev: LightningEvent): void => {
+    g.lightningBolts.push({
+      x: ev.x,
+      y: ev.y,
+      age: 0,
+      dur: 0.34,
+      seed: Math.floor(g.time * 1000) + ev.bubbleIdx * 97 + ev.level * 31,
+      level: ev.level,
+    });
+    g.lightningFlash = Math.min(1, 0.72 + ev.level * 0.12);
+    g.shake = Math.max(g.shake, 7 + ev.level * 2);
+    g.poppedBubbles.set(ev.bubbleIdx, { age: 0, level: ev.level });
+    g.bursts.push({ x: ev.x, y: ev.y, age: 0, life: 0.55, weapon: "lightningflash", big: ev.level >= 2 });
+    const sparkCount = 18 + ev.level * 6;
+    for (let k = 0; k < sparkCount; k++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 110 + Math.random() * (240 + ev.level * 40);
+      const col = k % 4 === 0 ? "#FFFFFF" : k % 4 === 1 ? "#6FF5FF" : k % 4 === 2 ? "#FFE680" : "#5CB8FF";
+      g.particles.push({
+        x: ev.x,
+        y: ev.y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp - 30,
+        life: 0,
+        maxLife: 0.32 + Math.random() * 0.35,
+        size: 1.6 + Math.random() * 2.4,
+        color: col,
+        kind: "spark",
+        rot: 0,
+        vr: 0,
+        grav: 160,
+      });
+    }
+    const mult = Math.pow(LIGHTNING_DAMAGE_MULTIPLIER, ev.level);
+    g.floats.push({
+      x: ev.x,
+      y: Math.max(54, ev.y - 34),
+      text: "⚡ " + mult + "×!",
+      color: ev.level >= 2 ? "#FFE680" : "#7FF6FF",
+      age: 0,
+      big: true,
+    });
+    play("lightning_strike", 0.95);
+  };
+
   const resolveImpact = (): void => {
     const fl = g.flight;
     if (!fl) return;
+    while (g.lightningEventIdx < fl.lightningEvents.length) {
+      const ev = fl.lightningEvents[g.lightningEventIdx];
+      g.lightningEventIdx++;
+      if (ev) triggerLightningStrike(ev);
+    }
     const shot = fl.shot;
     const impact = fl.impact;
     const weapon = shot.weapon;
     const river = shot.miss === "river";
+    const lightningHits = fl.lightningHits;
+    const lightningMult = lightningHits > 0 ? Math.pow(LIGHTNING_DAMAGE_MULTIPLIER, lightningHits) : 1;
     g.bursts.push({ x: impact.x, y: river ? RIVER.surfaceY : impact.y, age: 0, life: 0.6, weapon: river ? "splash" : weapon, big: shot.hitTeam !== null });
     if (shot.hitTeam) {
       const team = shot.hitTeam;
@@ -640,11 +736,25 @@ export function createArenaRenderer(
       const proc = shot.proc !== "none";
       const procName = shot.proc === "burn" ? "BURN!" : "CRIT!";
       const zoneName = shot.hitPart === "core" ? "CORE" : shot.hitPart === "tower" ? "GLANCE" : "HIT";
-      // A tornado-supercharged shot deals TORNADO_DAMAGE_MULTIPLIER× damage: a bright cyan callout over the castle.
+      // Tornado-supercharged or Lightning-charged shots display a vivid callout over the castle.
       const charged = fl.ejectIdx >= 0;
-      const label = (charged ? TORNADO_DAMAGE_MULTIPLIER + "× TORNADO! " : "") + (ricochet ? "VORTEX RICOCHET! " : zoneName + (proc ? " + " + procName + " " : " ")) + "-" + shot.damage;
+      const lightningPrefix = lightningHits > 0 ? "⚡ " + lightningMult + "× LIGHTNING! " : "";
+      const label = lightningPrefix + (charged ? TORNADO_DAMAGE_MULTIPLIER + "× TORNADO! " : "") + (ricochet ? "VORTEX RICOCHET! " : zoneName + (proc ? " + " + procName + " " : " ")) + "-" + shot.damage;
       const procColor = shot.proc === "burn" ? "#FF5CC8" : "#FFD35A";
-      g.floats.push({ x: c.keep.x + KEEP_W / 2, y: Math.max(70, towerRoofY(c) - TOWER_ROOF_H - 24), text: label, color: charged ? "#7FF6FF" : proc ? procColor : shot.hitPart === "core" ? "#FFD35A" : shot.hitPart === "tower" ? "#D8E4EA" : "#FFFFFF", age: 0, big: charged || shot.hitPart === "core" || proc });
+      const floatColor = lightningHits > 0 ? (lightningHits >= 2 ? "#FFE680" : "#7FF6FF") : charged ? "#7FF6FF" : proc ? procColor : shot.hitPart === "core" ? "#FFD35A" : shot.hitPart === "tower" ? "#D8E4EA" : "#FFFFFF";
+      g.floats.push({ x: c.keep.x + KEEP_W / 2, y: Math.max(70, towerRoofY(c) - TOWER_ROOF_H - 24), text: label, color: floatColor, age: 0, big: lightningHits > 0 || charged || shot.hitPart === "core" || proc });
+      if (lightningHits > 0) {
+        g.bursts.push({ x: impact.x, y: impact.y, age: 0, life: 0.72, weapon: "lightningflash", big: true });
+        g.lightningBolts.push({ x: impact.x, y: impact.y, age: 0, dur: 0.28, seed: Math.floor(g.time * 1000) + 777, level: lightningHits });
+        g.lightningFlash = Math.max(g.lightningFlash, 0.48);
+        for (let i = 0; i < 26; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = 140 + Math.random() * 300;
+          const col = i % 4 === 0 ? "#FFFFFF" : i % 4 === 1 ? "#6FF5FF" : i % 4 === 2 ? "#FFE680" : "#58B8FF";
+          g.particles.push({ x: impact.x, y: impact.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 80, life: 0, maxLife: 0.45 + Math.random() * 0.4, size: 1.8 + Math.random() * 2.6, color: col, kind: "spark", rot: 0, vr: 0, grav: 280 });
+        }
+        g.shake = Math.max(g.shake, 13 + lightningHits * 3);
+      }
       if (charged) {
         g.bursts.push({ x: impact.x, y: impact.y, age: 0, life: 0.7, weapon: "critflash", big: true });
         for (let i = 0; i < 22; i++) {
@@ -779,6 +889,9 @@ export function createArenaRenderer(
         g.particles = [];
         g.floats = [];
         g.bursts = [];
+        g.lightningBolts = [];
+        g.lightningFlash = 0;
+        g.poppedBubbles.clear();
         g.retaliation = null;
       // The dragon's retaliation IS his departure: one clear beat before the next effect arrives.
       g.showDelay = Math.max(g.showDelay, BETWEEN_S);
@@ -816,6 +929,12 @@ export function createArenaRenderer(
     }
     const w = s.skyWeather;
     g.weatherLeft = w.kind === "clear" ? 0 : roundsLeft(w.turnsLeft);
+    if (w.kind === "lightning_storm") {
+      g.lightningBubbles = [...w.bubbles];
+    } else if (g.weather !== "lightning") {
+      g.lightningBubbles = [];
+      g.poppedBubbles.clear();
+    }
     for (const t of ["A", "B"] as const) g.mistLeft[t] = s.arcaneMist[t].activeTurnsLeft > 0 ? roundsLeft(s.arcaneMist[t].activeTurnsLeft) : 0;
     // Patrol clock: during a replay the shot's own dragon clock (identical on every client), otherwise server time.
     const serverNowMs = localNow + inp.serverOffsetMs;
@@ -857,7 +976,12 @@ export function createArenaRenderer(
     // Nothing playing or queued: the drawn world simply follows the state.
     if (!g.showcase && g.showQueue.length === 0) {
       g.worldEvent = ev.kind;
-      g.weather = w.kind === "blood_moon" ? "bloodmoon" : w.kind === "dark_moon" ? "darkmoon" : w.kind === "heavy_storm" ? "storm" : "none";
+      g.weather =
+        w.kind === "blood_moon" ? "bloodmoon"
+        : w.kind === "dark_moon" ? "darkmoon"
+        : w.kind === "heavy_storm" ? "storm"
+        : w.kind === "lightning_storm" ? "lightning"
+        : "none";
       // Mist only ever changes through its announcement; a reconnecting client simply shows the current state.
       if (!canAnnounce) for (const t of ["A", "B"] as const) g.mistShown[t] = s.arcaneMist[t].activeTurnsLeft > 0;
     }
@@ -969,6 +1093,13 @@ export function createArenaRenderer(
     if (g.messageT > 0) g.messageT -= dt;
     if (g.bannerT > 0) g.bannerT -= dt;
     g.shake = Math.max(0, g.shake - dt * 30);
+    g.lightningFlash = Math.max(0, g.lightningFlash - dt * 5.2);
+    for (const bolt of g.lightningBolts) bolt.age += dt;
+    compact(g.lightningBolts, (b) => b.age < b.dur);
+    for (const [bIdx, pb] of g.poppedBubbles) {
+      pb.age += dt;
+      if (pb.age >= 1.45) g.poppedBubbles.delete(bIdx);
+    }
     for (const team of ["A", "B"] as const) {
       const tgt = crewTargets(g.weapons[team]);
       const cp = g.crewD[team];
@@ -992,10 +1123,40 @@ export function createArenaRenderer(
         g.particles.push({ x: f.x - f.vx * 0.01, y: f.y - f.vy * 0.01, vx: (Math.random() - 0.5) * 30, vy: (Math.random() - 0.5) * 30 - 10, life: 0, maxLife: 0.5 + Math.random() * 0.3, size: 3 + Math.random() * 3, color: Math.random() < 0.5 ? "#FFB13B" : "#F25C2A", kind: "ember", rot: 0, vr: 0, grav: -30 });
       }
       const sw = f?.depth !== undefined;
+      const ll = f?.lightningLevel ?? 0;
       if (f && (idx % 2 === 0 || sw)) {
         const last = g.trail[g.trail.length - 1];
-        if (!last || last.x !== f.x || last.y !== f.y) g.trail.push({ x: f.x, y: f.y, sw });
+        if (!last || last.x !== f.x || last.y !== f.y) g.trail.push({ x: f.x, y: f.y, sw, ...(ll > 0 ? { ll } : {}) });
         if (g.trail.length > 40) g.trail.shift();
+      }
+      while (g.lightningEventIdx < g.flight.lightningEvents.length) {
+        const ev = g.flight.lightningEvents[g.lightningEventIdx];
+        if (!ev || idx < ev.step) break;
+        g.lightningEventIdx++;
+        triggerLightningStrike(ev);
+      }
+      // Electrified after threading sky lightning bubbles: shed crisp electric cyan/white/gold sparks every frame.
+      if (f && ll >= 1) {
+        const nSparks = 2 + Math.min(2, ll);
+        for (let k = 0; k < nSparks; k++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = 50 + Math.random() * (110 + ll * 25);
+          const col = k === 0 ? "#FFFFFF" : k === 1 ? "#6FF5FF" : ll >= 2 ? "#FFE680" : "#58B8FF";
+          g.particles.push({
+            x: f.x - f.vx * 0.012 + (Math.random() - 0.5) * 8,
+            y: f.y - f.vy * 0.012 + (Math.random() - 0.5) * 8,
+            vx: Math.cos(a) * sp - f.vx * 0.14,
+            vy: Math.sin(a) * sp - f.vy * 0.14,
+            life: 0,
+            maxLife: 0.24 + Math.random() * 0.28,
+            size: 1.3 + Math.random() * 2.1,
+            color: col,
+            kind: "spark",
+            rot: 0,
+            vr: 0,
+            grav: 40,
+          });
+        }
       }
       const hit = g.flight.vortexHits.find((h) => h <= idx && h > g.vortexSfxIdx);
       if (hit !== undefined) {
@@ -1195,8 +1356,9 @@ export function createArenaRenderer(
     if (skyCache) c.drawImage(skyCache, 0, 0, w, h);
     else drawSky(c, w, h, g);
     drawSkyLive(c, w, h, g);
-    // Weather tint + moon are drawn live so they can rise / sink with their arrival and departure animations.
+    // Weather tint + moon + ambient storm sky lightning are drawn live behind hills & castles.
     drawWeatherTint(c, w, h, g);
+    drawAmbientSkyLightning(c, w, h, g);
     c.save();
     const sx = g.shake > 0 ? (Math.random() - 0.5) * g.shake : 0;
     const sy = g.shake > 0 ? (Math.random() - 0.5) * g.shake : 0;
@@ -1230,6 +1392,7 @@ export function createArenaRenderer(
     drawParticles(c, g, "back");
     if (g.weather === "bloodmoon") drawGravityCue(c, g, -1);
     else if (g.weather === "darkmoon") drawGravityCue(c, g, 1);
+    else if (g.weather === "lightning") drawLightningBubbles(c, g);
     drawWindGusts(c, g);
     drawAimCue(c, g);
     if (g.aimCancel) {
@@ -1243,6 +1406,7 @@ export function createArenaRenderer(
     drawArcaneMist(c, g);
     drawTrail(c, g);
     drawProjectile(c, g);
+    drawLightningBolts(c, g);
     drawParticles(c, g, "front");
     drawBursts(c, g);
     for (const team of ["A", "B"] as const) if (!(g.mistShown[team] && (fogViewRef.current ?? g.active) !== team)) drawHpBar(c, g, team);
@@ -1251,6 +1415,12 @@ export function createArenaRenderer(
     drawAtmosphere(c, g, w, h);
     drawVignette(c, w, h);
     drawShowcaseFx(c, g, w, h);
+    if (g.lightningFlash > 0.005) {
+      c.save();
+      c.fillStyle = "rgba(210,248,255," + (g.lightningFlash * 0.3).toFixed(3) + ")";
+      c.fillRect(0, 0, w, h);
+      c.restore();
+    }
     drawHazardBadges(c, g, w);
   };
 
@@ -1339,28 +1509,37 @@ export function createArenaRenderer(
     const boost = showcaseBoost(kind);
     const vw = viewWidth();
     const rgb = dir < 0 ? "255,118,104" : "176,150,255";
-    const ember = dir < 0 ? "255,140,110" : "150,120,255";
+    const ember = dir < 0 ? "255,152,118" : "150,120,255";
     c.save();
     c.lineCap = "round";
     c.lineJoin = "round";
     for (let i = 0; i < 44; i++) {
       const x = hash01(i * 13 + 5) * WORLD_WIDTH + Math.sin(g.time * 0.6 + i) * 6;
       if (x < g.cam - 30 || x > g.cam + vw + 30) continue;
-      // Heavy gravity falls faster than low gravity rises.
-      const period = (dir < 0 ? 5.5 : 3.2) + hash01(i * 7 + 2) * 3;
+      // Anti-gravity rises briskly upward; heavy gravity pulls sharply downward.
+      const period = (dir < 0 ? 4.2 : 3.2) + hash01(i * 7 + 2) * 2.6;
       const ph = (g.time / period + hash01(i * 3 + 11)) % 1;
       const y = dir < 0 ? WORLD_HEIGHT * 0.9 - ph * WORLD_HEIGHT * 0.8 : WORLD_HEIGHT * 0.06 + ph * WORLD_HEIGHT * 0.8;
-      const a = Math.sin(ph * Math.PI) * 0.55 * (1 + 0.8 * boost) * vis;
+      const a = Math.sin(ph * Math.PI) * (dir < 0 ? 0.62 : 0.55) * (1 + 0.8 * boost) * vis;
       if (i % 3 === 0) {
-        c.fillStyle = "rgba(" + ember + "," + Math.min(0.8, a * 1.3).toFixed(3) + ")";
+        if (dir < 0) {
+          // Subtle upward lift streak behind rising anti-gravity motes.
+          c.strokeStyle = "rgba(" + ember + "," + Math.min(0.45, a * 0.65).toFixed(3) + ")";
+          c.lineWidth = 1.5;
+          c.beginPath();
+          c.moveTo(x, y);
+          c.lineTo(x, y + 14 + hash01(i * 11) * 10);
+          c.stroke();
+        }
+        c.fillStyle = "rgba(" + ember + "," + Math.min(0.85, a * 1.35).toFixed(3) + ")";
         c.beginPath();
-        c.arc(x, y, (dir < 0 ? 1.8 : 2.4) + hash01(i) * 1.6, 0, Math.PI * 2);
+        c.arc(x, y, (dir < 0 ? 2.0 : 2.4) + hash01(i) * 1.6, 0, Math.PI * 2);
         c.fill();
         continue;
       }
-      const sz = 7 + hash01(i * 5 + 1) * 6;
-      c.strokeStyle = "rgba(" + rgb + "," + Math.min(0.8, a).toFixed(3) + ")";
-      c.lineWidth = 2.4;
+      const sz = 7.5 + hash01(i * 5 + 1) * 6;
+      c.strokeStyle = "rgba(" + rgb + "," + Math.min(0.85, a).toFixed(3) + ")";
+      c.lineWidth = 2.5;
       c.beginPath();
       c.moveTo(x - sz, y - dir * sz * 0.6);
       c.lineTo(x, y + dir * sz * 0.3);
@@ -1368,12 +1547,12 @@ export function createArenaRenderer(
       c.stroke();
     }
     if (boost > 0) {
-      // Hero column: three big chevrons marching in the gravity direction over the river.
+      // Hero column: bold chevrons marching in the gravity direction over the river.
       const cx = RIVER_CENTER_X;
       for (const ox of [-170, 0, 170]) {
         for (let k = 0; k < 3; k++) {
-          const ph = (g.time * 0.9 + k / 3) % 1;
-          const y = dir < 0 ? 380 - ph * 220 : 150 + ph * 220;
+          const ph = (g.time * 0.95 + k / 3) % 1;
+          const y = dir < 0 ? 390 - ph * 230 : 150 + ph * 220;
           const a = Math.sin(ph * Math.PI) * boost * vis;
           const sz = ox === 0 ? 34 : 24;
           c.strokeStyle = "rgba(" + rgb + "," + (0.95 * a).toFixed(3) + ")";
@@ -1385,6 +1564,383 @@ export function createArenaRenderer(
           c.stroke();
         }
       }
+    }
+    c.restore();
+  };
+
+  /**
+   * Ongoing ambient background sky lightning whenever Lightning Storm is active (drawn BEHIND hills & castles):
+   * dark electric-indigo storm clouds + periodic distant forked lightning bolts + subtle cloud sheet-lightning glow.
+   */
+  const drawAmbientSkyLightning = (c: Ctx, w: number, h: number, g: Game): void => {
+    if (g.weather !== "lightning") return;
+    const vis = effectVis("lightning_storm");
+    if (vis <= 0.001) return;
+    const boost = showcaseBoost("lightning_storm");
+    const k = h / WORLD_HEIGHT;
+
+    c.save();
+    c.globalAlpha = vis;
+
+    // 1. Dark stormy electric-indigo cloud deck across the upper sky.
+    const cloudSpots: readonly [number, number, number][] = [
+      [80, 44, 1.35],
+      [340, 28, 1.15],
+      [620, 52, 1.45],
+      [920, 32, 1.25],
+      [1220, 48, 1.4],
+      [1520, 34, 1.2],
+      [1820, 50, 1.35],
+    ];
+    const span = w + 520;
+    for (let i = 0; i < cloudSpots.length; i++) {
+      const [bx, by, sc] = cloudSpots[i]!;
+      const x = (((bx + g.time * (11 + (i % 3) * 3) - g.cam * 0.12 * k) % span) + span) % span - 260;
+      const y = (by / WORLD_HEIGHT) * h;
+      const s = k * sc;
+      c.fillStyle = i % 2 === 0 ? "rgba(18, 24, 58, 0.72)" : "rgba(25, 33, 74, 0.62)";
+      c.beginPath();
+      c.ellipse(x, y, 78 * s, 26 * s, 0, 0, Math.PI * 2);
+      c.ellipse(x + 48 * s, y - 12 * s, 54 * s, 24 * s, 0, 0, Math.PI * 2);
+      c.ellipse(x - 46 * s, y - 8 * s, 50 * s, 22 * s, 0, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // 2. Periodic distant forked sky lightning + synchronized sheet-lightning cloud glow behind the hills.
+    const channels: readonly [number, number, number][] = [
+      [2.45, 0.35, 0.18],
+      [3.35, 1.7, 0.54],
+      [4.15, 2.85, 0.82],
+    ];
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    for (let ch = 0; ch < channels.length; ch++) {
+      const [period, offset, baseX] = channels[ch]!;
+      const tShift = g.time + offset;
+      const cycle = Math.floor(tShift / period);
+      const localT = tShift % period;
+      const dur = 0.34;
+      if (localT >= dur) continue;
+      // Double-pulse natural lightning flicker envelope.
+      const env =
+        localT < 0.08
+          ? 0.95
+          : localT < 0.13
+            ? 0.32
+            : localT < 0.22
+              ? 0.82 * (1 - (localT - 0.13) / 0.14)
+              : Math.max(0, 0.45 * (1 - (localT - 0.22) / (dur - 0.22)));
+      const a = Math.min(1, env * (0.78 + 0.28 * boost));
+      if (a <= 0.02) continue;
+
+      const seed = cycle * 97 + ch * 311 + 19;
+      const jitterX = (hash01(seed + 1) - 0.5) * 0.26;
+      const bx = (((baseX + jitterX) * w - g.cam * 0.06 * k) % w + w) % w;
+      const topY = h * (0.04 + hash01(seed + 2) * 0.06);
+      const botY = h * (0.46 + hash01(seed + 3) * 0.22);
+
+      // Cloud-illumination sheet lightning around the bolt origin.
+      c.save();
+      c.globalCompositeOperation = "lighter";
+      const sheetR = Math.max(w, h) * 0.34;
+      const sheet = c.createRadialGradient(bx, topY + h * 0.03, 4, bx, topY + h * 0.03, sheetR);
+      sheet.addColorStop(0, "rgba(180, 232, 255, " + (0.34 * a).toFixed(3) + ")");
+      sheet.addColorStop(0.4, "rgba(110, 180, 255, " + (0.14 * a).toFixed(3) + ")");
+      sheet.addColorStop(1, "rgba(70, 130, 255, 0)");
+      c.fillStyle = sheet;
+      c.fillRect(0, 0, w, h * 0.72);
+
+      // Build main jagged distant bolt + 2 forks.
+      const segs = 8;
+      const pts: Point[] = [{ x: bx, y: topY }];
+      let curX = bx;
+      const drift = (hash01(seed + 4) - 0.5) * w * 0.07;
+      for (let s = 1; s <= segs; s++) {
+        const u = s / segs;
+        const jag = (hash01(seed + 10 + s) - 0.5) * 34 * k;
+        curX = bx + drift * u + jag;
+        pts.push({ x: curX, y: topY + (botY - topY) * u });
+      }
+      const strokePath = (path: readonly Point[], lw: number, style: string): void => {
+        c.strokeStyle = style;
+        c.lineWidth = lw;
+        c.beginPath();
+        for (let i = 0; i < path.length; i++) {
+          const p = path[i]!;
+          if (i === 0) c.moveTo(p.x, p.y);
+          else c.lineTo(p.x, p.y);
+        }
+        c.stroke();
+      };
+      strokePath(pts, 6.5 * k, "rgba(85, 190, 255, " + (0.32 * a).toFixed(3) + ")");
+      strokePath(pts, 2.4 * k, "rgba(180, 235, 255, " + (0.72 * a).toFixed(3) + ")");
+      strokePath(pts, 1.15 * k, "rgba(255, 252, 232, " + (0.92 * a).toFixed(3) + ")");
+
+      for (let fk = 0; fk < 2; fk++) {
+        const branchIdx = fk === 0 ? 3 : 5;
+        const origin = pts[branchIdx];
+        if (!origin) continue;
+        const fDir = (hash01(seed + 40 + fk) < 0.5 ? -1 : 1) * (fk === 0 ? 1 : -1);
+        const fPts: Point[] = [origin];
+        let fx = origin.x;
+        let fy = origin.y;
+        for (let s = 1; s <= 4; s++) {
+          fx += fDir * (10 + hash01(seed + 50 + fk * 7 + s) * 18) * k;
+          fy += (16 + hash01(seed + 70 + fk * 7 + s) * 20) * k;
+          fPts.push({ x: fx, y: fy });
+        }
+        strokePath(fPts, 3.6 * k, "rgba(85, 190, 255, " + (0.25 * a).toFixed(3) + ")");
+        strokePath(fPts, 1.2 * k, "rgba(220, 245, 255, " + (0.7 * a).toFixed(3) + ")");
+      }
+      c.restore();
+    }
+
+    c.restore();
+  };
+
+  /**
+   * Floating sky lightning bubbles during Lightning Storm:
+   * bright white-yellow plasma core + outer aura with live animated white & electric-blue crackling electricity arcs,
+   * orbiting spark motes, and an expanding shockwave ring when popped by a passing projectile.
+   */
+  const drawLightningBubbles = (c: Ctx, g: Game): void => {
+    if (g.lightningBubbles.length === 0) return;
+    const vis = effectVis("lightning_storm");
+    if (vis <= 0.001) return;
+    const boost = showcaseBoost("lightning_storm");
+    const vw = viewWidth();
+    const tick = Math.floor(g.time * 18);
+
+    c.save();
+    c.lineCap = "round";
+    c.lineJoin = "round";
+
+    for (let bi = 0; bi < g.lightningBubbles.length; bi++) {
+      const b = g.lightningBubbles[bi]!;
+      const x = b.x;
+      if (x < g.cam - 120 || x > g.cam + vw + 120) continue;
+      const y = b.y + Math.sin(g.time * 2.2 + bi * 1.9) * 3;
+      const pb = g.poppedBubbles.get(bi);
+      const chargeVis = pb ? Math.min(1, Math.max(0.24, (pb.age - 0.14) / 1.26)) : 1;
+      const alpha = vis * chargeVis;
+      const pulse = 0.94 + 0.06 * Math.sin(g.time * 5.2 + bi * 2.3);
+      const r = b.radius * (0.35 + 0.65 * vis) * (1 + 0.08 * boost);
+
+      // Popped shockwave ring + radial electric burst.
+      if (pb && pb.age < 0.55) {
+        const pk = pb.age / 0.55;
+        const ease = 1 - Math.pow(1 - pk, 3);
+        const pFade = 1 - pk;
+        c.save();
+        c.globalCompositeOperation = "lighter";
+        c.strokeStyle = "rgba(110, 235, 255, " + (0.9 * pFade).toFixed(3) + ")";
+        c.lineWidth = 4.5 * pFade + 1;
+        c.beginPath();
+        c.arc(x, y, b.radius * (1 + ease * 1.85), 0, Math.PI * 2);
+        c.stroke();
+        c.strokeStyle = "rgba(255, 244, 175, " + (0.85 * pFade).toFixed(3) + ")";
+        c.lineWidth = 2.5 * pFade + 0.6;
+        c.beginPath();
+        c.arc(x, y, b.radius * (0.85 + ease * 1.35), 0, Math.PI * 2);
+        c.stroke();
+        for (let sp = 0; sp < 8; sp++) {
+          const ang = (sp / 8) * Math.PI * 2 + bi * 0.4;
+          const r0 = b.radius * (0.9 + ease * 0.6);
+          const r1 = b.radius * (1.2 + ease * 1.7);
+          c.strokeStyle = sp % 2 === 0 ? "rgba(255,252,210," + (0.85 * pFade).toFixed(3) + ")" : "rgba(95,215,255," + (0.85 * pFade).toFixed(3) + ")";
+          c.lineWidth = 2 * pFade + 0.5;
+          c.beginPath();
+          c.moveTo(x + Math.cos(ang) * r0, y + Math.sin(ang) * r0);
+          c.lineTo(x + Math.cos(ang + 0.12) * ((r0 + r1) * 0.5), y + Math.sin(ang + 0.12) * ((r0 + r1) * 0.5));
+          c.lineTo(x + Math.cos(ang) * r1, y + Math.sin(ang) * r1);
+          c.stroke();
+        }
+        c.restore();
+      }
+
+      // 1. Outer electric-blue halo + bright white-yellow plasma aura.
+      c.save();
+      c.globalCompositeOperation = "lighter";
+      softGlow(c, x, y, r * 2.35 * pulse, "70,190,255", 0.36 * alpha * (1 + 0.35 * boost));
+      softGlow(c, x, y, r * 1.55 * pulse, "255,244,170", 0.56 * alpha * (1 + 0.25 * boost));
+      c.restore();
+
+      // 2. White-yellow glowing sphere body + glassy ionized rim.
+      c.save();
+      c.globalAlpha = alpha;
+      const body = c.createRadialGradient(x - r * 0.15, y - r * 0.18, r * 0.08, x, y, r);
+      body.addColorStop(0, "rgba(255, 255, 255, 0.96)");
+      body.addColorStop(0.35, "rgba(255, 248, 192, 0.86)");
+      body.addColorStop(0.68, "rgba(255, 226, 110, 0.52)");
+      body.addColorStop(0.88, "rgba(115, 212, 255, 0.38)");
+      body.addColorStop(1, "rgba(65, 175, 255, 0.14)");
+      c.fillStyle = body;
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fill();
+
+      // Outer electric-blue rim bloom + crisp white-cyan glass border.
+      c.strokeStyle = "rgba(85, 200, 255, 0.55)";
+      c.lineWidth = 3.8;
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.stroke();
+      c.strokeStyle = "rgba(240, 252, 255, 0.92)";
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.stroke();
+
+      // Crisp inner highlight crescent.
+      c.strokeStyle = "rgba(255, 255, 255, 0.82)";
+      c.lineWidth = 2.1;
+      c.beginPath();
+      c.arc(x, y, r * 0.78, -Math.PI * 0.84, -Math.PI * 0.34);
+      c.stroke();
+
+      // 3. Live crackling white & electric-blue electricity arcs inside & wrapping around the orb!
+      c.globalCompositeOperation = "lighter";
+      const seedBase = tick * 53 + bi * 197;
+      // 3 internal jagged arcs snapping across the sphere.
+      for (let arc = 0; arc < 3; arc++) {
+        const s0 = seedBase + arc * 29;
+        const a0 = hash01(s0) * Math.PI * 2;
+        const a1 = a0 + Math.PI * (0.7 + hash01(s0 + 1) * 0.65);
+        const x0 = x + Math.cos(a0) * r * 0.86;
+        const y0 = y + Math.sin(a0) * r * 0.86;
+        const x1 = x + Math.cos(a1) * r * 0.86;
+        const y1 = y + Math.sin(a1) * r * 0.86;
+        const segs = 5;
+        const pts: Point[] = [{ x: x0, y: y0 }];
+        const nx = -(y1 - y0);
+        const ny = x1 - x0;
+        const nLen = Math.hypot(nx, ny) || 1;
+        for (let s = 1; s < segs; s++) {
+          const u = s / segs;
+          const off = (hash01(s0 + 5 + s) - 0.5) * r * 0.56;
+          pts.push({ x: x0 + (x1 - x0) * u + (nx / nLen) * off, y: y0 + (y1 - y0) * u + (ny / nLen) * off });
+        }
+        pts.push({ x: x1, y: y1 });
+
+        c.strokeStyle = "rgba(65, 195, 255, 0.88)";
+        c.lineWidth = 3.2;
+        c.beginPath();
+        pts.forEach((p, idx) => (idx === 0 ? c.moveTo(p.x, p.y) : c.lineTo(p.x, p.y)));
+        c.stroke();
+
+        c.strokeStyle = "rgba(255, 255, 255, 0.98)";
+        c.lineWidth = 1.3;
+        c.stroke();
+      }
+
+      // 2 orbiting live electric-blue/white surface arcs hugging & crackling around the rim.
+      for (let ring = 0; ring < 2; ring++) {
+        const s1 = seedBase + 113 + ring * 41;
+        const startA = g.time * (ring === 0 ? 3.8 : -3.1) + bi * 1.4 + ring * Math.PI;
+        const spanA = 1.35 + hash01(s1) * 0.7;
+        const segs = 6;
+        const pts: Point[] = [];
+        for (let s = 0; s <= segs; s++) {
+          const ang = startA + (s / segs) * spanA;
+          const rad = r * (0.98 + hash01(s1 + 3 + s) * 0.28);
+          pts.push({ x: x + Math.cos(ang) * rad, y: y + Math.sin(ang) * rad });
+        }
+        c.strokeStyle = "rgba(75, 205, 255, 0.82)";
+        c.lineWidth = 2.8;
+        c.beginPath();
+        pts.forEach((p, idx) => (idx === 0 ? c.moveTo(p.x, p.y) : c.lineTo(p.x, p.y)));
+        c.stroke();
+        c.strokeStyle = "rgba(255, 255, 255, 0.96)";
+        c.lineWidth = 1.1;
+        c.stroke();
+      }
+
+      // 4 tiny orbiting blue-white spark motes.
+      for (let m = 0; m < 4; m++) {
+        const ang = g.time * (2.6 + m * 0.45) * (m % 2 === 0 ? 1 : -1) + bi * 1.7 + m * 1.57;
+        const rad = r * (1.14 + 0.16 * Math.sin(g.time * 6 + m * 2 + bi));
+        const mx = x + Math.cos(ang) * rad;
+        const my = y + Math.sin(ang) * rad;
+        c.fillStyle = m % 2 === 0 ? "#FFFFFF" : "#70E4FF";
+        c.beginPath();
+        c.arc(mx, my, m % 2 === 0 ? 2.0 : 1.6, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.restore();
+    }
+    c.restore();
+  };
+
+  /**
+   * Dramatic real-time sky-to-projectile lightning bolts triggered the exact frame a projectile threads a bubble
+   * (or strikes a castle while supercharged).
+   */
+  const drawLightningBolts = (c: Ctx, g: Game): void => {
+    if (g.lightningBolts.length === 0) return;
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    for (const bolt of g.lightningBolts) {
+      const k = bolt.age / bolt.dur;
+      const flicker = k < 0.18 ? 1 : (1 - k) * (0.55 + 0.45 * Math.abs(Math.sin(bolt.age * 78 + bolt.seed)));
+      const a = Math.max(0, Math.min(1, flicker));
+      if (a <= 0.02) continue;
+      const jitTick = Math.floor(bolt.age * 24);
+      const sBase = bolt.seed + jitTick * 17;
+      const topX = bolt.x + (hash01(bolt.seed + 3) - 0.5) * 44;
+      const topY = -18;
+      const segs = 11;
+      const pts: Point[] = [{ x: topX, y: topY }];
+      for (let s = 1; s < segs; s++) {
+        const u = s / segs;
+        const env = Math.sin(u * Math.PI);
+        const jag = (hash01(sBase + s * 7) - 0.5) * (54 + bolt.level * 12) * env;
+        pts.push({ x: topX + (bolt.x - topX) * u + jag, y: topY + (bolt.y - topY) * u });
+      }
+      pts.push({ x: bolt.x, y: bolt.y });
+
+      const strokePoly = (path: readonly Point[], lw: number, style: string): void => {
+        c.strokeStyle = style;
+        c.lineWidth = lw;
+        c.beginPath();
+        for (let i = 0; i < path.length; i++) {
+          const p = path[i]!;
+          if (i === 0) c.moveTo(p.x, p.y);
+          else c.lineTo(p.x, p.y);
+        }
+        c.stroke();
+      };
+
+      // Main bolt: wide cyan bloom -> vivid #6FF5FF mid -> bright white/gold inner core.
+      strokePoly(pts, 16 + bolt.level * 4, "rgba(75, 205, 255, " + (0.34 * a).toFixed(3) + ")");
+      strokePoly(pts, 6 + bolt.level * 1.5, "rgba(111, 245, 255, " + (0.88 * a).toFixed(3) + ")");
+      strokePoly(pts, 2.6 + bolt.level * 0.6, bolt.level >= 2 ? "rgba(255, 248, 200, " + a.toFixed(3) + ")" : "rgba(255, 255, 255, " + a.toFixed(3) + ")");
+
+      // 2-3 jagged forks branching from upper/mid vertices.
+      const forkCount = bolt.level >= 2 ? 3 : 2;
+      for (let fk = 0; fk < forkCount; fk++) {
+        const anchorIdx = Math.min(pts.length - 2, 3 + fk * 2);
+        const anchor = pts[anchorIdx];
+        if (!anchor) continue;
+        const dir = fk % 2 === 0 ? -1 : 1;
+        const fPts: Point[] = [anchor];
+        let fx = anchor.x;
+        let fy = anchor.y;
+        for (let s = 1; s <= 4; s++) {
+          fx += dir * (12 + hash01(sBase + 80 + fk * 11 + s) * 24);
+          fy += 16 + hash01(sBase + 120 + fk * 11 + s) * 22;
+          fPts.push({ x: fx, y: fy });
+        }
+        strokePoly(fPts, 7.5, "rgba(80, 210, 255, " + (0.28 * a).toFixed(3) + ")");
+        strokePoly(fPts, 2.8, "rgba(130, 245, 255, " + (0.78 * a).toFixed(3) + ")");
+        strokePoly(fPts, 1.3, "rgba(255, 255, 255, " + (0.92 * a).toFixed(3) + ")");
+      }
+
+      // Impact halo right around the projectile.
+      const haloR = (38 + bolt.level * 12) * (0.85 + 0.25 * (1 - k));
+      softGlow(c, bolt.x, bolt.y, haloR * 1.4, "111,245,255", 0.72 * a);
+      softGlow(c, bolt.x, bolt.y, haloR * 0.75, "255,250,210", 0.85 * a);
     }
     c.restore();
   };
@@ -1535,6 +2091,12 @@ export function createArenaRenderer(
       const a = flash(0.12, 0.22, 0.55) + flash(0.42, 0.12, 0.35);
       if (a <= 0) return;
       c.fillStyle = "rgba(220,235,255," + a.toFixed(3) + ")";
+      c.fillRect(0, 0, w, h);
+    } else if (sc.kind === "lightning_storm") {
+      const flash = (t0: number, d: number, peak: number): number => (t >= t0 && t < t0 + d ? peak * (1 - (t - t0) / d) : 0);
+      const a = flash(0.08, 0.18, 0.42) + flash(0.32, 0.14, 0.28);
+      if (a <= 0) return;
+      c.fillStyle = "rgba(185,242,255," + a.toFixed(3) + ")";
       c.fillRect(0, 0, w, h);
     }
   };
@@ -1701,6 +2263,15 @@ export function createArenaRenderer(
         c.lineWidth = 4 * fade + 1;
         c.beginPath(); c.arc(b.x, b.y, r, 0, Math.PI * 2); c.stroke();
         c.beginPath(); c.arc(b.x, b.y, r * 0.6, 0, Math.PI * 2); c.stroke();
+      } else if (b.weapon === "lightningflash") {
+        const r = 12 + ease * (b.big ? 92 : 68);
+        glowPool(c, b.x, b.y, r * 1.25, "rgba(140,240,255," + (fade * 0.85).toFixed(3) + ")", "rgba(70,165,255,0)");
+        c.strokeStyle = "rgba(111,245,255," + (fade * 0.95).toFixed(3) + ")";
+        c.lineWidth = 4.5 * fade + 1;
+        c.beginPath(); c.arc(b.x, b.y, r, 0, Math.PI * 2); c.stroke();
+        c.strokeStyle = "rgba(255,246,185," + (fade * 0.9).toFixed(3) + ")";
+        c.lineWidth = 2.6 * fade + 0.6;
+        c.beginPath(); c.arc(b.x, b.y, r * 0.62, 0, Math.PI * 2); c.stroke();
       } else if (b.weapon === "splash") {
         const r = 6 + ease * 36;
         c.strokeStyle = "rgba(150,240,255," + (fade * 0.8).toFixed(3) + ")";
@@ -1719,7 +2290,11 @@ export function createArenaRenderer(
 
   const drawWeatherTint = (c: Ctx, w: number, h: number, g: Game): void => {
     if (g.weather === "none") return;
-    const kind: AnnounceKind = g.weather === "bloodmoon" ? "blood_moon" : g.weather === "darkmoon" ? "dark_moon" : "heavy_storm";
+    const kind: AnnounceKind =
+      g.weather === "bloodmoon" ? "blood_moon"
+      : g.weather === "darkmoon" ? "dark_moon"
+      : g.weather === "storm" ? "heavy_storm"
+      : "lightning_storm";
     const vis = effectVis(kind);
     if (vis <= 0.001) return;
     c.save();
@@ -1765,6 +2340,21 @@ export function createArenaRenderer(
     } else if (g.weather === "storm") {
       c.fillStyle = "rgba(20,26,44,0.46)";
       c.fillRect(0, 0, w, h);
+    } else if (g.weather === "lightning") {
+      // Moody deep-indigo twilight storm sky so bright white-yellow bubbles and electric-blue bolts pop sharply.
+      const stormSky = c.createLinearGradient(0, 0, 0, h);
+      stormSky.addColorStop(0, "rgba(10, 14, 42, 0.62)");
+      stormSky.addColorStop(0.55, "rgba(18, 28, 66, 0.42)");
+      stormSky.addColorStop(1, "rgba(24, 34, 68, 0.22)");
+      c.fillStyle = stormSky;
+      c.fillRect(0, 0, w, h);
+      // Subtle slow-breathing upper cloud electric sheen.
+      const pulse = 0.08 + 0.06 * Math.sin(g.time * 1.9);
+      const sheen = c.createRadialGradient(w * 0.5, h * 0.08, 10, w * 0.5, h * 0.08, Math.max(w, h) * 0.62);
+      sheen.addColorStop(0, "rgba(95, 195, 255, " + pulse.toFixed(3) + ")");
+      sheen.addColorStop(1, "rgba(40, 90, 210, 0)");
+      c.fillStyle = sheen;
+      c.fillRect(0, 0, w, h * 0.65);
     }
     c.restore();
   };
@@ -3302,19 +3892,41 @@ export function createArenaRenderer(
     // fading out long before the river, drawn exactly on the true Newtonian path from the Ranger launch point.
     const dots = aimPreviewDots({ ...g.shotBase, team, weapon, angleDeg: aim.angleDeg, power: aim.power, wind: g.wind, windY: g.windY }, 20 * u);
     const warm = 0.35 + 0.65 * aim.power;
+    const hitPreviewBubbles = new Set<number>();
+    let prevPt = muzzleOf(team, weapon);
     c.save();
     for (const d of dots) {
       const x = d.x;
       const y = d.y;
-      const r = d.r * u;
-      // crisp dark halo for contrast on bright sky, then the dot (no shadowBlur)
-      c.globalAlpha = d.alpha * 0.55;
-      c.fillStyle = "rgba(10,14,28,0.85)";
+      if (g.weather === "lightning" && g.lightningBubbles.length > 0) {
+        const dx = x - prevPt.x;
+        const dy = y - prevPt.y;
+        const len2 = dx * dx + dy * dy;
+        for (let bi = 0; bi < g.lightningBubbles.length; bi++) {
+          if (hitPreviewBubbles.has(bi)) continue;
+          const b = g.lightningBubbles[bi]!;
+          const tSeg = len2 > 0 ? Math.max(0, Math.min(1, ((b.x - prevPt.x) * dx + (b.y - prevPt.y) * dy) / len2)) : 0;
+          const cx = prevPt.x + dx * tSeg;
+          const cy = prevPt.y + dy * tSeg;
+          if (Math.hypot(b.x - cx, b.y - cy) <= b.radius + 4) hitPreviewBubbles.add(bi);
+        }
+      }
+      prevPt = { x, y };
+      const dotLightning = Math.max((d as { readonly lightningLevel?: number }).lightningLevel ?? 0, hitPreviewBubbles.size);
+      const r = d.r * u * (dotLightning > 0 ? 1.22 : 1);
+      // crisp halo for contrast on dark/bright sky, then the dot
+      c.globalAlpha = d.alpha * (dotLightning > 0 ? 0.72 : 0.55);
+      c.fillStyle = dotLightning >= 2 ? "rgba(255,220,90,0.85)" : dotLightning === 1 ? "rgba(70,210,255,0.85)" : "rgba(10,14,28,0.85)";
       c.beginPath();
-      c.arc(x, y, r + 1.4 * u, 0, Math.PI * 2);
+      c.arc(x, y, r + (dotLightning > 0 ? 2.6 : 1.4) * u, 0, Math.PI * 2);
       c.fill();
       c.globalAlpha = d.alpha;
-      c.fillStyle = "rgb(255," + Math.round(255 - 40 * warm * (1 - d.t)) + "," + Math.round(255 - 120 * warm * (1 - d.t)) + ")";
+      c.fillStyle =
+        dotLightning >= 2
+          ? "#FFF29C"
+          : dotLightning === 1
+            ? "#8AF6FF"
+            : "rgb(255," + Math.round(255 - 40 * warm * (1 - d.t)) + "," + Math.round(255 - 120 * warm * (1 - d.t)) + ")";
       c.beginPath();
       c.arc(x, y, r, 0, Math.PI * 2);
       c.fill();
@@ -3375,6 +3987,63 @@ export function createArenaRenderer(
     c.restore();
   };
 
+  /** Electric crackling aura + jagged lightning arcs wrapping along/around a lightning-charged projectile. */
+  const drawLightningAura = (c: Ctx, g: Game, x: number, y: number, vx: number, vy: number, level: number): void => {
+    const t = g.time;
+    const pulse = 0.88 + 0.12 * Math.sin(t * 28);
+    const high = level >= 2;
+    const ang = Math.atan2(vy, vx);
+    const tick = Math.floor(t * 20);
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    c.lineCap = "round";
+    c.lineJoin = "round";
+
+    // Layered electric plasma glow (cheap circles, no shadowBlur).
+    const scale = high ? 1.28 : 1;
+    const layers: readonly [number, string][] = [
+      [34 * scale, "rgba(75, 200, 255, 0.14)"],
+      [24 * scale, high ? "rgba(255, 232, 120, 0.18)" : "rgba(110, 240, 255, 0.20)"],
+      [16 * scale, "rgba(130, 248, 255, 0.28)"],
+      [10 * scale, high ? "rgba(255, 248, 190, 0.42)" : "rgba(235, 252, 255, 0.42)"],
+    ];
+    for (const [r, col] of layers) {
+      c.fillStyle = col;
+      c.beginPath();
+      c.arc(x, y, r * pulse, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // Jagged crackling lightning arcs wrapping along and around the projectile heading.
+    c.translate(x, y);
+    c.rotate(ang);
+    const arcCount = high ? 4 : 2;
+    for (let k = 0; k < arcCount; k++) {
+      const s0 = tick * 37 + k * 23;
+      const side = k % 2 === 0 ? 1 : -1;
+      const spread = (k < 2 ? 12 : 18) * scale;
+      const len = (k < 2 ? 24 : 30) * scale;
+      const pts: Point[] = [];
+      const segs = 5;
+      for (let s = 0; s <= segs; s++) {
+        const u = s / segs;
+        const px = -len * 0.65 + u * len * 1.2;
+        const py = side * (Math.sin(u * Math.PI) * spread * 0.7 + (hash01(s0 + s * 5) - 0.5) * spread);
+        pts.push({ x: px, y: py });
+      }
+      const isGold = high && k >= 2;
+      c.strokeStyle = isGold ? "rgba(255, 230, 115, 0.85)" : "rgba(85, 225, 255, 0.88)";
+      c.lineWidth = isGold ? 3.2 : 3.0;
+      c.beginPath();
+      pts.forEach((p, idx) => (idx === 0 ? c.moveTo(p.x, p.y) : c.lineTo(p.x, p.y)));
+      c.stroke();
+      c.strokeStyle = isGold ? "rgba(255, 254, 225, 0.98)" : "rgba(255, 255, 255, 0.98)";
+      c.lineWidth = 1.25;
+      c.stroke();
+    }
+    c.restore();
+  };
+
   const drawTrail = (c: Ctx, g: Game): void => {
     if (g.trail.length < 2) return;
     const w = g.flightWeapon;
@@ -3390,22 +4059,39 @@ export function createArenaRenderer(
       c.stroke();
     }
     c.globalCompositeOperation = "lighter";
-    // Supercharged by the tornado: a blazing cyan / gold arcane trail, twice as wide.
+    // Supercharged by tornado or lightning bubbles: blazing electric cyan / white-gold trail.
     const charged = supercharged(g);
-    const outer = charged ? "110,240,255" : w === "arcane_fireball" ? "90,220,255" : w === "catapult_boulder" ? "255,120,40" : "255,214,110";
-    const inner = charged ? "255,236,150" : w === "arcane_fireball" ? "240,170,255" : w === "catapult_boulder" ? "255,190,90" : "255,250,225";
-    const wk = charged ? 1.8 : 1;
+    const baseOuter = charged ? "110,240,255" : w === "arcane_fireball" ? "90,220,255" : w === "catapult_boulder" ? "255,120,40" : "255,214,110";
+    const baseInner = charged ? "255,236,150" : w === "arcane_fireball" ? "240,170,255" : w === "catapult_boulder" ? "255,190,90" : "255,250,225";
+    const tick = Math.floor(g.time * 20);
     for (let i = 1; i < n; i++) {
       const p0 = g.trail[i - 1];
       const p1 = g.trail[i];
       if (!p0 || !p1 || (p0.sw && p1.sw)) continue;
       const t = i / n;
-      c.strokeStyle = "rgba(" + outer + "," + (t * (charged ? 0.55 : 0.35)).toFixed(3) + ")";
+      const ll = p1.ll ?? 0;
+      const isLit = ll >= 1;
+      const outer = isLit ? "85,225,255" : baseOuter;
+      const inner = ll >= 2 ? "255,244,175" : isLit ? "255,255,255" : baseInner;
+      const wk = isLit ? (ll >= 2 ? 2.1 : 1.8) : charged ? 1.8 : 1;
+      c.strokeStyle = "rgba(" + outer + "," + (t * (isLit || charged ? 0.58 : 0.35)).toFixed(3) + ")";
       c.lineWidth = (2 + t * 10) * wk;
       c.beginPath(); c.moveTo(p0.x, p0.y); c.lineTo(p1.x, p1.y); c.stroke();
-      c.strokeStyle = "rgba(" + inner + "," + (t * 0.85).toFixed(3) + ")";
+      c.strokeStyle = "rgba(" + inner + "," + (t * (isLit ? 0.94 : 0.85)).toFixed(3) + ")";
       c.lineWidth = (0.8 + t * (w === "ballista_arrow" ? 2.6 : 4.5)) * wk;
       c.beginPath(); c.moveTo(p0.x, p0.y); c.lineTo(p1.x, p1.y); c.stroke();
+      // Crackling electric zigzag filament along recent electrified trail segments.
+      if (isLit && t > 0.38 && i % 2 === 0) {
+        const mx = (p0.x + p1.x) * 0.5 + (hash01(tick * 31 + i * 13) - 0.5) * (10 + ll * 4);
+        const my = (p0.y + p1.y) * 0.5 + (hash01(tick * 31 + i * 17 + 3) - 0.5) * (10 + ll * 4);
+        c.strokeStyle = ll >= 2 ? "rgba(255,244,165," + (t * 0.85).toFixed(3) + ")" : "rgba(130,245,255," + (t * 0.85).toFixed(3) + ")";
+        c.lineWidth = 1.6;
+        c.beginPath();
+        c.moveTo(p0.x, p0.y);
+        c.lineTo(mx, my);
+        c.lineTo(p1.x, p1.y);
+        c.stroke();
+      }
     }
     c.restore();
   };
@@ -3427,6 +4113,7 @@ export function createArenaRenderer(
       c.translate(-x, -y);
     }
     if (layer === "front" && supercharged(g)) drawSuperchargeAura(c, g, x, y);
+    if (layer === "front" && (a.lightningLevel ?? 0) >= 1) drawLightningAura(c, g, x, y, a.vx, a.vy, a.lightningLevel ?? 1);
     drawProjectileBody(c, g, frames, a, x, y, ft);
     c.restore();
   };

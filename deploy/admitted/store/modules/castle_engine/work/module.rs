@@ -160,6 +160,7 @@ pub enum Input_effect {
     BloodMoon,
     HeavyStorm,
     RiverDragon,
+    LightningStorm,
 }
 pub enum Input_p_team_value {
     TeamA,
@@ -191,6 +192,7 @@ pub enum Input_last_sky {
     BloodMoon,
     HeavyStorm,
     RiverDragon,
+    LightningStorm,
 }
 pub enum Input_turn_team {
     TeamA,
@@ -203,6 +205,7 @@ pub enum Input_last_global {
     BloodMoon,
     HeavyStorm,
     RiverDragon,
+    LightningStorm,
 }
 pub struct Input {
     pub now: i64,
@@ -258,6 +261,7 @@ pub enum Answer_effect {
     BloodMoon,
     HeavyStorm,
     RiverDragon,
+    LightningStorm,
 }
 pub enum Answer_winner_Some {
     TeamA,
@@ -274,6 +278,7 @@ pub enum Answer_last_sky {
     BloodMoon,
     HeavyStorm,
     RiverDragon,
+    LightningStorm,
 }
 pub enum Answer_next_team {
     TeamA,
@@ -301,6 +306,7 @@ pub enum Answer_last_global {
     BloodMoon,
     HeavyStorm,
     RiverDragon,
+    LightningStorm,
 }
 pub enum Answer_shot_weapon {
     DragonStrike,
@@ -609,6 +615,7 @@ pub struct Dragon {
     pub x: f64, pub y: f64, pub radius: f64, pub amp_x: f64, pub amp_y: f64,
     pub freq_x: f64, pub freq_y: f64, pub phase_x: f64, pub phase_y: f64,
 }
+pub struct Bubble { pub x: f64, pub y: f64, pub r: f64 }
 
 /// makeVortex: spin, a legacy jitter draw, radius, lift, push, hash seed (lift/push are drawn but unused by physics).
 pub fn make_vortex(rng: &mut Rng) -> Vortex {
@@ -632,6 +639,54 @@ pub fn make_dragon(rng: &mut Rng) -> Dragon {
     let phase_x = rng.next() * pi() * 2.0;
     let phase_y = rng.next() * pi() * 2.0;
     Dragon { x: river_center(), y: fmin(260.0, fmax(190.0, raw_y)), radius, amp_x, amp_y, freq_x, freq_y, phase_x, phase_y }
+}
+
+/// makeLightningBubbles: 3..=5 sky lightning orbs over the valley ([620, 1980] x [75, 295]), spaced |dx|>=160 & dist>=200.
+pub fn make_lightning_bubbles(rng: &mut Rng) -> (res: Vec<Bubble>)
+    ensures res@.len() <= 5,
+{
+    let raw_count = 3.0 + (rng.next() * 3.0).floor();
+    let count_i = raw_count as i64;
+    let count: usize = if count_i < 3 { 3 } else if count_i > 5 { 5 } else { count_i as usize };
+    let mut bubbles: Vec<Bubble> = Vec::new();
+    let mut i: usize = 0;
+    while i < count
+        invariant bubbles@.len() == i, i <= count, count <= 5,
+        decreases count - i
+    {
+        let mut placed = false;
+        let mut bx = 0.0f64;
+        let mut by = 0.0f64;
+        let mut attempt: u8 = 0;
+        while attempt < 40 && !placed decreases 40 - attempt {
+            let cx = 620.0 + rng.next() * 1360.0;
+            let cy = 75.0 + rng.next() * 220.0;
+            let mut ok = true;
+            let mut k: usize = 0;
+            while k < bubbles.len() && ok decreases bubbles.len() - k {
+                let dx = cx - bubbles[k].x;
+                let dy = cy - bubbles[k].y;
+                if fabs(dx) < 160.0 || dx * dx + dy * dy < 200.0 * 200.0 {
+                    ok = false;
+                }
+                k = k + 1;
+            }
+            if ok {
+                bx = cx;
+                by = cy;
+                placed = true;
+            }
+            attempt = attempt + 1;
+        }
+        if !placed {
+            let denom = if count > 1 { (count - 1) as f64 } else { 1.0 };
+            bx = 660.0 + ((i as f64) / denom) * 1280.0;
+            by = 95.0 + (((i * 73) % 175) as f64);
+        }
+        bubbles.push(Bubble { x: js_round(bx), y: js_round(by), r: 28.0 });
+        i = i + 1;
+    }
+    bubbles
 }
 
 pub fn funnel_half_width(v: &Vortex, y: f64) -> f64 {
@@ -668,31 +723,40 @@ pub fn weapon_def(w: u8) -> WeaponDef {
 /// Wind pushes light shots harder: sqrt(4 kg / mass), rounded to 1/1000 (windAccelFactor).
 pub fn wind_factor(mass: f64) -> f64 { js_round((4.0 / fmax(4.0, mass)).sqrt() * 1000.0) / 1000.0 }
 
-/// Zone damage: base × (tower 0.75 | roof 1.0 | core 1.5) × (proc 1.25) × (tornado 2), rounded. part: 1 tower 2 roof 3 core.
-pub fn damage_for(w: u8, part: u8, proc_: bool, tornado: bool) -> (d: i64)
-    ensures 0 <= d <= 1000,
+pub fn lightning_mult(hits: u8) -> f64 {
+    if hits == 0 { 1.0 }
+    else if hits == 1 { 2.0 }
+    else if hits == 2 { 4.0 }
+    else if hits == 3 { 8.0 }
+    else if hits == 4 { 16.0 }
+    else { 32.0 }
+}
+
+/// Zone damage: base × (tower 0.75 | roof 1.0 | core 2.0) × (proc 1.25) × (tornado 2) × (2^lightning_hits), rounded. part: 1 tower 2 roof 3 core.
+pub fn damage_for(w: u8, part: u8, proc_: bool, tornado: bool, lightning_hits: u8) -> (d: i64)
+    ensures 0 <= d <= 10000,
 {
     let def = weapon_def(w);
-    let mult = if part == 1 { 0.75 } else if part == 2 { 1.0 } else { 1.5 };
-    let v = js_round(def.base_damage * mult * (if proc_ { 1.25 } else { 1.0 }) * (if tornado { 2.0 } else { 1.0 }));
+    let mult = if part == 1 { 0.75 } else if part == 2 { 1.0 } else { 2.0 };
+    let v = js_round(def.base_damage * mult * (if proc_ { 1.25 } else { 1.0 }) * (if tornado { 2.0 } else { 1.0 }) * lightning_mult(lightning_hits));
     let d = v as i64;
-    // Verus cannot reason about float values, so we clamp to the range the proof promises (never triggers: max 240).
-    if d < 0 { 0 } else if d > 1000 { 1000 } else { d }
+    // Verus cannot reason about float values, so we clamp to the range the proof promises (max real 6400).
+    if d < 0 { 0 } else if d > 10000 { 10000 } else { d }
 }
 
 // ── The projectile simulation (physics.ts simulateShot) ─────────────────────────────────────────────────────────
 
-/// sky codes: 0 clear, 1 Blood Moon (gravity 0.55×), 2 Dark Moon (1.55×), 3 Heavy Storm (air drag)
+/// sky codes: 0 clear, 1 Blood Moon (anti-gravity -0.30×), 2 Dark Moon (1.55×), 3 Heavy Storm (air drag), 4 Lightning Storm (sky bubbles)
 pub struct ShotIn {
     pub team: u8, pub weapon: u8, pub angle: f64, pub power: f64, pub wind: f64, pub wind_y: f64,
-    pub vortex: Option<Vortex>, pub dragon: Option<Dragon>, pub sky: u8, pub clock_ms: f64, pub bar_a: bool, pub bar_b: bool,
+    pub vortex: Option<Vortex>, pub dragon: Option<Dragon>, pub sky: u8, pub bubbles: Vec<Bubble>, pub clock_ms: f64, pub bar_a: bool, pub bar_b: bool,
 }
 
 /// miss codes: 0 none (a hit), 1 ground, 2 river, 3 spikes, 4 offmap, 5 timeout, 6 dragon_block, 7 barricade
 /// part codes: 0 none, 1 tower, 2 roof, 3 core.   team codes: 0 A, 1 B, 2 nobody.
 pub struct ShotOut {
     pub hit_team: u8, pub part: u8, pub miss: u8, pub barricade_team: u8,
-    pub impact_x: f64, pub impact_y: f64, pub duration_ms: f64, pub captured: bool,
+    pub impact_x: f64, pub impact_y: f64, pub duration_ms: f64, pub captured: bool, pub lightning_hits: u8,
 }
 
 pub fn other(t: u8) -> u8 { if t == 0 { 1 } else { 0 } }
@@ -837,7 +901,7 @@ pub fn simulate_shot(map: &MapCfg, s: &ShotIn) -> ShotOut {
     let mut vy = neg(speed) * rad.sin();
     // freeFallAccel: wind scaled by mass, gravity × weapon × sky.
     let wf = wind_factor(w.mass);
-    let sky_mult = if s.sky == 1 { 0.55 } else if s.sky == 2 { 1.55 } else { 1.0 };
+    let sky_mult = if s.sky == 1 { -0.30 } else if s.sky == 2 { 1.55 } else { 1.0 };
     let wind = fmin(fmax(s.wind, -90.0), 90.0);
     let wind_y = fmin(fmax(s.wind_y, -60.0), 60.0);
     let ax0 = wind * wf;
@@ -845,6 +909,8 @@ pub fn simulate_shot(map: &MapCfg, s: &ShotIn) -> ShotOut {
     let mut deflected = false;
     let mut swirl: Option<Swirl> = None;
     let mut swirl_step = 0.0f64;
+    let mut charged_mask: u8 = 0;
+    let mut lightning_hits: u8 = 0;
     let h = dt();
     for i in 1..721u32 {
         let fi = i as f64;
@@ -872,6 +938,22 @@ pub fn simulate_shot(map: &MapCfg, s: &ShotIn) -> ShotOut {
             y = y + (vy * h + 0.5 * ay * h * h);
             vx = vx + ax * h;
             vy = vy + ay * h;
+            let mut bi: usize = 0;
+            while bi < s.bubbles.len() && bi < 5 decreases 5 - bi {
+                let bit: u8 = 1u8 << (bi as u8);
+                if (charged_mask & bit) == 0 {
+                    let dx = x - s.bubbles[bi].x;
+                    let dy = y - s.bubbles[bi].y;
+                    let r = s.bubbles[bi].r;
+                    if dx * dx + dy * dy <= r * r {
+                        charged_mask = charged_mask | bit;
+                        if lightning_hits < 5 { lightning_hits = lightning_hits + 1; }
+                        vx = vx * 1.15;
+                        vy = vy * 1.15;
+                    }
+                }
+                bi = bi + 1;
+            }
             match &s.vortex {
                 Some(v) => {
                     if !deflected && in_vortex(v, x, y) {
@@ -888,29 +970,29 @@ pub fn simulate_shot(map: &MapCfg, s: &ShotIn) -> ShotOut {
             match collide(map, &ca, &cb, s, x, y, deflected, fi) {
                 Some((t, part, miss, bt)) => {
                     return ShotOut { hit_team: t, part, miss, barricade_team: bt, impact_x: js_round(x * 100.0) / 100.0,
-                        impact_y: js_round(y * 100.0) / 100.0, duration_ms: js_round(fi * h * 1000.0), captured: deflected };
+                        impact_y: js_round(y * 100.0) / 100.0, duration_ms: js_round(fi * h * 1000.0), captured: deflected, lightning_hits };
                 }
                 None => {}
             }
         }
     }
     ShotOut { hit_team: 2, part: 0, miss: 5, barricade_team: 2, impact_x: js_round(x * 100.0) / 100.0,
-        impact_y: js_round(y * 100.0) / 100.0, duration_ms: js_round(720.0 * h * 1000.0), captured: deflected }
+        impact_y: js_round(y * 100.0) / 100.0, duration_ms: js_round(720.0 * h * 1000.0), captured: deflected, lightning_hits }
 }
 
 // ── Global effects (world-map.ts advanceWeather) and Arcane Mist ────────────────────────────────────────────────
-// effect codes: 0 none, 1 Tornado, 2 River Dragon, 3 Blood Moon, 4 Dark Moon, 5 Heavy Storm. One at a time, always.
+// effect codes: 0 none, 1 Tornado, 2 River Dragon, 3 Blood Moon, 4 Dark Moon, 5 Heavy Storm, 6 Lightning Storm. One at a time, always.
 
 pub struct Weather { pub effect: u8, pub turns: i64, pub seed: u32, pub tornado_cd: i64, pub sky_cd: i64, pub last_sky: u8, pub last_global: u8 }
 pub struct Mist { pub a_left: i64, pub a_used: i64, pub b_left: i64, pub b_used: i64 }
 
-pub fn weight(k: u8) -> f64 { if k == 1 { 3.0 } else { 2.0 } }
+pub fn weight(k: u8) -> f64 { if k == 1 || k == 6 { 3.0 } else { 2.0 } }
 
 /// Weighted seeded pick of the next effect, never the one that just ended, nor a tornado on cooldown.
 pub fn pick_global(rng: &mut Rng, tornado_cd: i64, last_global: u8) -> u8 {
     let mut pool: Vec<u8> = Vec::new();
-    for k in 1..6u8 { if k != last_global && !(k == 1 && tornado_cd > 0) { pool.push(k); } }
-    if pool.len() == 0 { for k in 1..6u8 { if k != last_global { pool.push(k); } } }
+    for k in 1..7u8 { if k != last_global && !(k == 1 && tornado_cd > 0) { pool.push(k); } }
+    if pool.len() == 0 { for k in 1..7u8 { if k != last_global { pool.push(k); } } }
     let mut total = 0.0f64;
     let mut i: usize = 0;
     while i < pool.len() decreases pool.len() - i { total = total + weight(pool[i]); i = i + 1; }
@@ -924,7 +1006,7 @@ pub fn pick_global(rng: &mut Rng, tornado_cd: i64, last_global: u8) -> u8 {
     if pool.len() > 0 { pool[pool.len() - 1] } else { 2 }
 }
 
-/// A fresh effect of this kind: 2 or 3 full rounds (4 or 6 turns); a tornado/dragon remembers its RNG state as seed.
+/// A fresh effect of this kind: 2 or 3 full rounds (4 or 6 turns); a tornado/dragon/lightning storm remembers its RNG state as seed.
 pub fn make_effect(kind: u8, rng: &mut Rng, w: &mut Weather) {
     let turns = rng.int(2.0, 3.0) * 2.0;
     w.effect = kind;
@@ -932,6 +1014,7 @@ pub fn make_effect(kind: u8, rng: &mut Rng, w: &mut Weather) {
     w.seed = 0;
     if kind == 1 { w.seed = rng.state; let _v = make_vortex(rng); }
     else if kind == 2 { w.seed = rng.state; let _d = make_dragon(rng); }
+    else if kind == 6 { w.seed = rng.state; let _b = make_lightning_bubbles(rng); }
 }
 
 /// cooldownAfterEnd: a tornado waits 2 rounds; the ended effect is remembered so it never comes straight back.
@@ -1119,7 +1202,7 @@ pub fn copy_cand(c: &Cand) -> Cand { Cand { angle: c.angle, power: c.power, hit:
 pub fn sample(map: &MapCfg, base: &ShotIn, angle: f64, power: f64, target_x: f64, dir: f64, budget: &mut i64, best: &mut Option<Cand>) -> Cand {
     if *budget > 0 { *budget = *budget - 1; }
     let s = ShotIn { team: base.team, weapon: base.weapon, angle, power, wind: base.wind, wind_y: base.wind_y,
-        vortex: copy_vortex(&base.vortex), dragon: copy_dragon(&base.dragon), sky: base.sky, clock_ms: base.clock_ms, bar_a: base.bar_a, bar_b: base.bar_b };
+        vortex: copy_vortex(&base.vortex), dragon: copy_dragon(&base.dragon), sky: base.sky, bubbles: copy_bubbles(&base.bubbles), clock_ms: base.clock_ms, bar_a: base.bar_a, bar_b: base.bar_b };
     let r = simulate_shot(map, &s);
     let c = Cand { angle, power, hit: r.hit_team == other(base.team), err: (r.impact_x - target_x) * dir };
     if better(&c, best) { *best = Some(copy_cand(&c)); }
@@ -1134,6 +1217,17 @@ pub fn copy_dragon(d: &Option<Dragon>) -> Option<Dragon> {
         Some(d) => Some(Dragon { x: d.x, y: d.y, radius: d.radius, amp_x: d.amp_x, amp_y: d.amp_y, freq_x: d.freq_x, freq_y: d.freq_y, phase_x: d.phase_x, phase_y: d.phase_y }),
         None => None,
     }
+}
+pub fn copy_bubbles(bs: &Vec<Bubble>) -> (res: Vec<Bubble>)
+    ensures res@.len() == bs@.len(),
+{
+    let mut out: Vec<Bubble> = Vec::new();
+    let mut i: usize = 0;
+    while i < bs.len() invariant out@.len() == i, i <= bs@.len(), decreases bs.len() - i {
+        out.push(Bubble { x: bs[i].x, y: bs[i].y, r: bs[i].r });
+        i = i + 1;
+    }
+    out
 }
 
 /// solve: per launch angle, bisect power on the horizontal error toward the enemy core (7 halvings), within budget.
@@ -1204,7 +1298,7 @@ pub fn choose_ai_shot(map: &MapCfg, base: &ShotIn, enemy_hp: i64, my_skip: i64, 
         if !(weapon == 3 && dragon_up) {
             let angles = angles_for(weapon, rng);
             let wb = ShotIn { team: base.team, weapon, angle: 0.0, power: 0.0, wind: base.wind, wind_y: base.wind_y,
-                vortex: copy_vortex(&base.vortex), dragon: copy_dragon(&base.dragon), sky: base.sky, clock_ms: base.clock_ms, bar_a: base.bar_a, bar_b: base.bar_b };
+                vortex: copy_vortex(&base.vortex), dragon: copy_dragon(&base.dragon), sky: base.sky, bubbles: copy_bubbles(&base.bubbles), clock_ms: base.clock_ms, bar_a: base.bar_a, bar_b: base.bar_b };
             match solve(map, &wb, &angles, &mut budget) {
                 Some(c) => {
                     let take = match &pick { None => true, Some((_, p)) => (c.hit && !p.hit) || (c.hit == p.hit && fabs(c.err) < fabs(p.err)) };
@@ -1255,22 +1349,22 @@ pub fn uuid(rng: &mut Rng) -> String {
 // ── Converting between the generated Input/Answer enums and our small integer codes ─────────────────────────────
 
 pub fn effect_in(e: &Input_effect) -> u8 {
-    match e { Input_effect::NoEffect => 0, Input_effect::Tornado => 1, Input_effect::RiverDragon => 2, Input_effect::BloodMoon => 3, Input_effect::DarkMoon => 4, Input_effect::HeavyStorm => 5 }
+    match e { Input_effect::NoEffect => 0, Input_effect::Tornado => 1, Input_effect::RiverDragon => 2, Input_effect::BloodMoon => 3, Input_effect::DarkMoon => 4, Input_effect::HeavyStorm => 5, Input_effect::LightningStorm => 6 }
 }
 pub fn last_global_in(e: &Input_last_global) -> u8 {
-    match e { Input_last_global::NoEffect => 0, Input_last_global::Tornado => 1, Input_last_global::RiverDragon => 2, Input_last_global::BloodMoon => 3, Input_last_global::DarkMoon => 4, Input_last_global::HeavyStorm => 5 }
+    match e { Input_last_global::NoEffect => 0, Input_last_global::Tornado => 1, Input_last_global::RiverDragon => 2, Input_last_global::BloodMoon => 3, Input_last_global::DarkMoon => 4, Input_last_global::HeavyStorm => 5, Input_last_global::LightningStorm => 6 }
 }
 pub fn last_sky_in(e: &Input_last_sky) -> u8 {
-    match e { Input_last_sky::NoEffect => 0, Input_last_sky::Tornado => 1, Input_last_sky::RiverDragon => 2, Input_last_sky::BloodMoon => 3, Input_last_sky::DarkMoon => 4, Input_last_sky::HeavyStorm => 5 }
+    match e { Input_last_sky::NoEffect => 0, Input_last_sky::Tornado => 1, Input_last_sky::RiverDragon => 2, Input_last_sky::BloodMoon => 3, Input_last_sky::DarkMoon => 4, Input_last_sky::HeavyStorm => 5, Input_last_sky::LightningStorm => 6 }
 }
 pub fn effect_out(k: u8) -> Answer_effect {
-    if k == 1 { Answer_effect::Tornado } else if k == 2 { Answer_effect::RiverDragon } else if k == 3 { Answer_effect::BloodMoon } else if k == 4 { Answer_effect::DarkMoon } else if k == 5 { Answer_effect::HeavyStorm } else { Answer_effect::NoEffect }
+    if k == 1 { Answer_effect::Tornado } else if k == 2 { Answer_effect::RiverDragon } else if k == 3 { Answer_effect::BloodMoon } else if k == 4 { Answer_effect::DarkMoon } else if k == 5 { Answer_effect::HeavyStorm } else if k == 6 { Answer_effect::LightningStorm } else { Answer_effect::NoEffect }
 }
 pub fn last_global_out(k: u8) -> Answer_last_global {
-    if k == 1 { Answer_last_global::Tornado } else if k == 2 { Answer_last_global::RiverDragon } else if k == 3 { Answer_last_global::BloodMoon } else if k == 4 { Answer_last_global::DarkMoon } else if k == 5 { Answer_last_global::HeavyStorm } else { Answer_last_global::NoEffect }
+    if k == 1 { Answer_last_global::Tornado } else if k == 2 { Answer_last_global::RiverDragon } else if k == 3 { Answer_last_global::BloodMoon } else if k == 4 { Answer_last_global::DarkMoon } else if k == 5 { Answer_last_global::HeavyStorm } else if k == 6 { Answer_last_global::LightningStorm } else { Answer_last_global::NoEffect }
 }
 pub fn last_sky_out(k: u8) -> Answer_last_sky {
-    if k == 3 { Answer_last_sky::BloodMoon } else if k == 4 { Answer_last_sky::DarkMoon } else if k == 5 { Answer_last_sky::HeavyStorm } else { Answer_last_sky::NoEffect }
+    if k == 3 { Answer_last_sky::BloodMoon } else if k == 4 { Answer_last_sky::DarkMoon } else if k == 5 { Answer_last_sky::HeavyStorm } else if k == 6 { Answer_last_sky::LightningStorm } else { Answer_last_sky::NoEffect }
 }
 pub fn weapon_in(w: &Input_weapon) -> u8 {
     match w { Input_weapon::BallistaArrow => 0, Input_weapon::CatapultBoulder => 1, Input_weapon::ArcaneFireball => 2, Input_weapon::DragonStrike => 3 }
@@ -1318,8 +1412,8 @@ pub open spec fn answer_in_contract(a: &Answer) -> bool {
     &&& mist_in_range(a.mist_a_left, a.mist_a_used) && mist_in_range(a.mist_b_left, a.mist_b_used)
     &&& a.skip_a >= 0 && a.skip_b >= 0 && a.cursor_a >= -1 && a.cursor_b >= -1
     &&& a.tornado_cd >= 0 && a.sky_cd >= 0
-    &&& 0 <= a.stat_hits <= 1 && 0 <= a.stat_crits <= 1 && 0 <= a.stat_damage <= 1000
-    &&& 0 <= a.shot_damage <= 1000 && 0 <= a.shot_duration <= 20000
+    &&& 0 <= a.stat_hits <= 1 && 0 <= a.stat_crits <= 1 && 0 <= a.stat_damage <= 10000
+    &&& 0 <= a.shot_damage <= 10000 && 0 <= a.shot_duration <= 20000
 }
 
 /// The last gate: an answer outside the contract is never sent (we fail closed: None = engine_failed). Verus proves the
@@ -1332,8 +1426,8 @@ pub fn checked(a: Answer) -> (r: Option<Answer>)
         && a.mist_a_left >= 0 && a.mist_a_left <= 4 && a.mist_a_used >= 0 && a.mist_a_used <= 2 && (a.mist_a_left == 0 || a.mist_a_used >= 1)
         && a.mist_b_left >= 0 && a.mist_b_left <= 4 && a.mist_b_used >= 0 && a.mist_b_used <= 2 && (a.mist_b_left == 0 || a.mist_b_used >= 1)
         && a.skip_a >= 0 && a.skip_b >= 0 && a.cursor_a >= -1 && a.cursor_b >= -1 && a.tornado_cd >= 0 && a.sky_cd >= 0
-        && a.stat_hits >= 0 && a.stat_hits <= 1 && a.stat_crits >= 0 && a.stat_crits <= 1 && a.stat_damage >= 0 && a.stat_damage <= 1000
-        && a.shot_damage >= 0 && a.shot_damage <= 1000 && a.shot_duration >= 0 && a.shot_duration <= 20000;
+        && a.stat_hits >= 0 && a.stat_hits <= 1 && a.stat_crits >= 0 && a.stat_crits <= 1 && a.stat_damage >= 0 && a.stat_damage <= 10000
+        && a.shot_damage >= 0 && a.shot_damage <= 10000 && a.shot_duration >= 0 && a.shot_duration <= 20000;
     if ok { Some(a) } else { None }
 }
 
@@ -1384,10 +1478,14 @@ pub fn transitions(prev_effect: u8, next_effect: u8, prev_mist: &Mist, next_mist
     (exits, arrivals)
 }
 
-pub fn hazards(w: &Weather) -> (Option<Vortex>, Option<Dragon>, u8) {
-    if w.effect == 1 { let mut r = Rng { state: w.seed }; (Some(make_vortex(&mut r)), None, 0) }
-    else if w.effect == 2 { let mut r = Rng { state: w.seed }; (None, Some(make_dragon(&mut r)), 0) }
-    else if w.effect == 3 { (None, None, 1) } else if w.effect == 4 { (None, None, 2) } else if w.effect == 5 { (None, None, 3) } else { (None, None, 0) }
+pub fn hazards(w: &Weather) -> (Option<Vortex>, Option<Dragon>, u8, Vec<Bubble>) {
+    if w.effect == 1 { let mut r = Rng { state: w.seed }; (Some(make_vortex(&mut r)), None, 0, Vec::new()) }
+    else if w.effect == 2 { let mut r = Rng { state: w.seed }; (None, Some(make_dragon(&mut r)), 0, Vec::new()) }
+    else if w.effect == 3 { (None, None, 1, Vec::new()) }
+    else if w.effect == 4 { (None, None, 2, Vec::new()) }
+    else if w.effect == 5 { (None, None, 3, Vec::new()) }
+    else if w.effect == 6 { let mut r = Rng { state: w.seed }; (None, None, 4, make_lightning_bubbles(&mut r)) }
+    else { (None, None, 0, Vec::new()) }
 }
 
 /// A fresh room seed when the room has none yet (open_room starts rng_state at 0; the old server used a crypto seed):
@@ -1494,9 +1592,9 @@ pub fn call(input: Input) -> (answer: Option<Answer>)
     // ── SHOT (a human SHOOT or the AI's alarm): reducer resolveShot ──
     let map = map_from_seed(input.map_seed as u32);
     let clock: i64 = if input.now >= input.started_at { input.now - input.started_at } else { 0 };
-    let (vortex, dragon, sky) = hazards(&w);
+    let (vortex, dragon, sky, bubbles) = hazards(&w);
     let base = ShotIn { team: turn_team, weapon: 0, angle: 0.0, power: 0.0, wind: (input.wind_x as f64) / 1000.0, wind_y: (input.wind_y as f64) / 1000.0,
-        vortex, dragon, sky, clock_ms: clock as f64, bar_a: input.barricade_a, bar_b: input.barricade_b };
+        vortex, dragon, sky, bubbles, clock_ms: clock as f64, bar_a: input.barricade_a, bar_b: input.barricade_b };
     let is_ai = match input.kind { Input_kind::AskAiShot => true, _ => false };
     let (weapon, angle_milli, power_milli) = if is_ai {
         let enemy_hp = if turn_team == 0 { input.hp_b } else { input.hp_a };
@@ -1509,7 +1607,7 @@ pub fn call(input: Input) -> (answer: Option<Answer>)
     let am = if angle_milli < -90000 { -90000 } else if angle_milli > 90000 { 90000 } else { angle_milli };
     let pm = if power_milli < 0 { 0 } else if power_milli > 1000 { 1000 } else { power_milli };
     let shot = ShotIn { team: turn_team, weapon, angle: (am as f64) / 1000.0, power: (pm as f64) / 1000.0, wind: base.wind, wind_y: base.wind_y,
-        vortex: copy_vortex(&base.vortex), dragon: copy_dragon(&base.dragon), sky, clock_ms: base.clock_ms, bar_a: base.bar_a, bar_b: base.bar_b };
+        vortex: copy_vortex(&base.vortex), dragon: copy_dragon(&base.dragon), sky, bubbles: copy_bubbles(&base.bubbles), clock_ms: base.clock_ms, bar_a: base.bar_a, bar_b: base.bar_b };
     let r = simulate_shot(&map, &shot);
     let hit = r.miss == 0 && r.hit_team <= 1;
     let mut hp_a = input.hp_a;
@@ -1528,7 +1626,7 @@ pub fn call(input: Input) -> (answer: Option<Answer>)
         end_effect(&mut w, 2);
     }
     let proc_: u8 = if hit { if rng.next() < 0.15 { if weapon == 2 { 2 } else { 1 } } else { 0 } } else { 0 };
-    let dealt: i64 = if hit { damage_for(weapon, r.part, proc_ != 0, r.captured) } else { 0 };
+    let dealt: i64 = if hit { damage_for(weapon, r.part, proc_ != 0, r.captured, r.lightning_hits) } else { 0 };
     if hit {
         let ht = r.hit_team;
         let (nh, stood) = damage_castle(if ht == 0 { hp_a } else { hp_b }, dealt, if ht == 0 { mist.a_used } else { mist.b_used }, effects_on);
@@ -1597,7 +1695,7 @@ pub fn call(input: Input) -> (answer: Option<Answer>)
 /// Damage a castle honoring the guaranteed 1-HP Last Stand (once, while Arcane Mist was never used, effects on).
 /// Returns (new hp, whether Last Stand triggered).
 pub fn damage_castle(hp: i64, amount: i64, mist_used: i64, effects_on: bool) -> (r: (i64, bool))
-    requires 0 <= hp <= 100000, 0 <= amount <= 1000,
+    requires 0 <= hp <= 100000, 0 <= amount <= 10000,
     ensures 0 <= r.0 <= hp,
 {
     let left = if amount >= hp { 0 } else { hp - amount };
@@ -1642,6 +1740,7 @@ impl Crosses for Input_effect {
 3 => Self::BloodMoon,
 4 => Self::HeavyStorm,
 5 => Self::RiverDragon,
+6 => Self::LightningStorm,
  _ => core::arch::wasm32::unreachable() } } }
     unsafe fn load(from: *const u8) -> Self { unsafe { match *from { 0 => Self::Tornado,
 1 => Self::DarkMoon,
@@ -1649,6 +1748,7 @@ impl Crosses for Input_effect {
 3 => Self::BloodMoon,
 4 => Self::HeavyStorm,
 5 => Self::RiverDragon,
+6 => Self::LightningStorm,
  _ => core::arch::wasm32::unreachable() } } }
     unsafe fn store(self, to: *mut u8) { unsafe { match self { Self::Tornado => { *to = 0; }
 Self::DarkMoon => { *to = 1; }
@@ -1656,6 +1756,7 @@ Self::NoEffect => { *to = 2; }
 Self::BloodMoon => { *to = 3; }
 Self::HeavyStorm => { *to = 4; }
 Self::RiverDragon => { *to = 5; }
+Self::LightningStorm => { *to = 6; }
  } } }
 }
 impl Input_p_team_value {
@@ -1765,6 +1866,7 @@ impl Crosses for Input_last_sky {
 3 => Self::BloodMoon,
 4 => Self::HeavyStorm,
 5 => Self::RiverDragon,
+6 => Self::LightningStorm,
  _ => core::arch::wasm32::unreachable() } } }
     unsafe fn load(from: *const u8) -> Self { unsafe { match *from { 0 => Self::Tornado,
 1 => Self::DarkMoon,
@@ -1772,6 +1874,7 @@ impl Crosses for Input_last_sky {
 3 => Self::BloodMoon,
 4 => Self::HeavyStorm,
 5 => Self::RiverDragon,
+6 => Self::LightningStorm,
  _ => core::arch::wasm32::unreachable() } } }
     unsafe fn store(self, to: *mut u8) { unsafe { match self { Self::Tornado => { *to = 0; }
 Self::DarkMoon => { *to = 1; }
@@ -1779,6 +1882,7 @@ Self::NoEffect => { *to = 2; }
 Self::BloodMoon => { *to = 3; }
 Self::HeavyStorm => { *to = 4; }
 Self::RiverDragon => { *to = 5; }
+Self::LightningStorm => { *to = 6; }
  } } }
 }
 impl Input_turn_team {
@@ -1811,6 +1915,7 @@ impl Crosses for Input_last_global {
 3 => Self::BloodMoon,
 4 => Self::HeavyStorm,
 5 => Self::RiverDragon,
+6 => Self::LightningStorm,
  _ => core::arch::wasm32::unreachable() } } }
     unsafe fn load(from: *const u8) -> Self { unsafe { match *from { 0 => Self::Tornado,
 1 => Self::DarkMoon,
@@ -1818,6 +1923,7 @@ impl Crosses for Input_last_global {
 3 => Self::BloodMoon,
 4 => Self::HeavyStorm,
 5 => Self::RiverDragon,
+6 => Self::LightningStorm,
  _ => core::arch::wasm32::unreachable() } } }
     unsafe fn store(self, to: *mut u8) { unsafe { match self { Self::Tornado => { *to = 0; }
 Self::DarkMoon => { *to = 1; }
@@ -1825,6 +1931,7 @@ Self::NoEffect => { *to = 2; }
 Self::BloodMoon => { *to = 3; }
 Self::HeavyStorm => { *to = 4; }
 Self::RiverDragon => { *to = 5; }
+Self::LightningStorm => { *to = 6; }
  } } }
 }
 impl Crosses for Input {
@@ -1991,6 +2098,7 @@ impl Crosses for Answer_effect {
 3 => Self::BloodMoon,
 4 => Self::HeavyStorm,
 5 => Self::RiverDragon,
+6 => Self::LightningStorm,
  _ => core::arch::wasm32::unreachable() } } }
     unsafe fn load(from: *const u8) -> Self { unsafe { match *from { 0 => Self::Tornado,
 1 => Self::DarkMoon,
@@ -1998,6 +2106,7 @@ impl Crosses for Answer_effect {
 3 => Self::BloodMoon,
 4 => Self::HeavyStorm,
 5 => Self::RiverDragon,
+6 => Self::LightningStorm,
  _ => core::arch::wasm32::unreachable() } } }
     unsafe fn store(self, to: *mut u8) { unsafe { match self { Self::Tornado => { *to = 0; }
 Self::DarkMoon => { *to = 1; }
@@ -2005,6 +2114,7 @@ Self::NoEffect => { *to = 2; }
 Self::BloodMoon => { *to = 3; }
 Self::HeavyStorm => { *to = 4; }
 Self::RiverDragon => { *to = 5; }
+Self::LightningStorm => { *to = 6; }
  } } }
 }
 impl Answer_winner_Some {
@@ -2054,6 +2164,7 @@ impl Crosses for Answer_last_sky {
 3 => Self::BloodMoon,
 4 => Self::HeavyStorm,
 5 => Self::RiverDragon,
+6 => Self::LightningStorm,
  _ => core::arch::wasm32::unreachable() } } }
     unsafe fn load(from: *const u8) -> Self { unsafe { match *from { 0 => Self::Tornado,
 1 => Self::DarkMoon,
@@ -2061,6 +2172,7 @@ impl Crosses for Answer_last_sky {
 3 => Self::BloodMoon,
 4 => Self::HeavyStorm,
 5 => Self::RiverDragon,
+6 => Self::LightningStorm,
  _ => core::arch::wasm32::unreachable() } } }
     unsafe fn store(self, to: *mut u8) { unsafe { match self { Self::Tornado => { *to = 0; }
 Self::DarkMoon => { *to = 1; }
@@ -2068,6 +2180,7 @@ Self::NoEffect => { *to = 2; }
 Self::BloodMoon => { *to = 3; }
 Self::HeavyStorm => { *to = 4; }
 Self::RiverDragon => { *to = 5; }
+Self::LightningStorm => { *to = 6; }
  } } }
 }
 impl Answer_next_team {
@@ -2155,6 +2268,7 @@ impl Crosses for Answer_last_global {
 3 => Self::BloodMoon,
 4 => Self::HeavyStorm,
 5 => Self::RiverDragon,
+6 => Self::LightningStorm,
  _ => core::arch::wasm32::unreachable() } } }
     unsafe fn load(from: *const u8) -> Self { unsafe { match *from { 0 => Self::Tornado,
 1 => Self::DarkMoon,
@@ -2162,6 +2276,7 @@ impl Crosses for Answer_last_global {
 3 => Self::BloodMoon,
 4 => Self::HeavyStorm,
 5 => Self::RiverDragon,
+6 => Self::LightningStorm,
  _ => core::arch::wasm32::unreachable() } } }
     unsafe fn store(self, to: *mut u8) { unsafe { match self { Self::Tornado => { *to = 0; }
 Self::DarkMoon => { *to = 1; }
@@ -2169,6 +2284,7 @@ Self::NoEffect => { *to = 2; }
 Self::BloodMoon => { *to = 3; }
 Self::HeavyStorm => { *to = 4; }
 Self::RiverDragon => { *to = 5; }
+Self::LightningStorm => { *to = 6; }
  } } }
 }
 impl Answer_shot_weapon {

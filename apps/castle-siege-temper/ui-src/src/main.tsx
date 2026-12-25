@@ -14,7 +14,15 @@ function App() {
     return <CastleSiegeRoom key={room} roomId={room} />;
   }
   return (
-    <main className="mx-auto min-h-dvh max-w-5xl px-4 py-6">
+    <main
+      className="mx-auto min-h-dvh max-w-5xl"
+      style={{
+        paddingTop: "calc(env(safe-area-inset-top, 0px) + 2.5rem)",
+        paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 1.5rem)",
+        paddingLeft: "calc(env(safe-area-inset-left, 0px) + 1rem)",
+        paddingRight: "calc(env(safe-area-inset-right, 0px) + 1rem)",
+      }}
+    >
       <CastleSiegeLobby />
     </main>
   );

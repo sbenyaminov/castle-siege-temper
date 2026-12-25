@@ -140,7 +140,7 @@ export function SoundIcon({ muted, size = 16 }: { readonly muted: boolean; reado
   );
 }
 
-export type EffectIconKind = "tornado" | "dragon" | "blood_moon" | "dark_moon" | "heavy_storm" | "mist" | "wind";
+export type EffectIconKind = "tornado" | "dragon" | "blood_moon" | "dark_moon" | "heavy_storm" | "lightning_storm" | "mist" | "wind";
 
 /** Crisp single-color line icons for the active weather / hazard pill and the center announcement (24px grid). */
 export function EffectIcon({ kind, size = 16 }: { readonly kind: EffectIconKind; readonly size?: number }) {
@@ -195,6 +195,16 @@ export function EffectIcon({ kind, size = 16 }: { readonly kind: EffectIconKind;
         <path d="M7 15.5a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6 1.3A3.4 3.4 0 0 1 17 15.5Z" fill="rgba(191,214,255,0.15)" />
         <path d="M12.5 15 10.6 18.6h3l-1.9 3.4" stroke="#FFE08A" />
         <path d="M7.5 18.5l-.8 1.8M17.2 18.5l-.8 1.8" />
+      </svg>
+    );
+  if (kind === "lightning_storm")
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="8.5" fill="rgba(90,220,255,0.22)" stroke="#6FF5FF" strokeWidth="1.5" />
+        <path d="M7.5 7.2a6.4 6.4 0 0 1 4.2-1.9" stroke="#E0FDFF" strokeWidth="1.2" opacity="0.85" />
+        <path d="M13.6 3.6 L7.6 12.6 H12.1 L10.2 20.4 L16.8 11.1 H12.2 Z" fill="#FFE680" stroke="#FFF9D6" strokeWidth="0.9" />
+        <circle cx="18.6" cy="6.2" r="1.1" fill="#6FF5FF" />
+        <circle cx="5.6" cy="17.8" r="0.9" fill="#FFE680" />
       </svg>
     );
   return (

@@ -41,11 +41,12 @@ export const SOUND_EVENTS = [
   "wind_gust",
   "timer_tick",
   "timer_tick_hi",
+  "lightning_strike",
 ] as const;
 export type SoundEvent = (typeof SOUND_EVENTS)[number];
 
 /** Events produced only by synthesis (no sample files). */
-export const SYNTH_EVENTS = ["victory_fanfare", "catapult_heavy", "dragon_hit", "blood_moon", "weather_shift", "vortex_eject", "dark_moon", "effect_out", "mist_in", "wind_gust", "timer_tick", "timer_tick_hi"] as const;
+export const SYNTH_EVENTS = ["victory_fanfare", "catapult_heavy", "dragon_hit", "blood_moon", "weather_shift", "vortex_eject", "dark_moon", "effect_out", "mist_in", "wind_gust", "timer_tick", "timer_tick_hi", "lightning_strike"] as const;
 type SynthEvent = (typeof SYNTH_EVENTS)[number];
 export type SampledEvent = Exclude<SoundEvent, SynthEvent>;
 
@@ -272,6 +273,7 @@ export class GameAudio {
     if (event === "timer_tick") return this.timerTick(ctx, volume, false);
     if (event === "timer_tick_hi") return this.timerTick(ctx, volume, true);
     if (event === "vortex_eject") return this.vortexEject(ctx, volume);
+    if (event === "lightning_strike") return this.lightningStrike(ctx, volume);
     const files = SOUND_FILES[event];
     const level = (EVENT_LEVEL[event] ?? SAMPLE_LEVEL) * volume;
     let started = false;
@@ -620,6 +622,16 @@ export class GameAudio {
     const a = this.noiseBurst(ctx, 0.32, 0.5 * volume, "bandpass", 2200, 500, 1.4);
     const b = this.tone(ctx, "triangle", 420, 140, 0.25, 0.12 * volume);
     return a || b;
+  }
+
+  /** Crisp sky-lightning crack + rising high-voltage power-up hum/zap when a shot threads a lightning bubble. */
+  private lightningStrike(ctx: AudioContextLike, volume: number): boolean {
+    const snap = this.noiseBurst(ctx, 0.08, 0.85 * volume, "highpass", 2400, 900, 0.9, 0);
+    const crack = this.noiseBurst(ctx, 0.34, 0.58 * volume, "bandpass", 1900, 320, 1.3, 0.015);
+    const thump = this.tone(ctx, "sine", 165, 42, 0.28, 0.48 * volume, 0);
+    const zap = this.tone(ctx, "sawtooth", 240, 1180, 0.24, 0.16 * volume, 0.025);
+    const shimmer = this.tone(ctx, "triangle", 520, 1760, 0.22, 0.14 * volume, 0.035);
+    return snap || crack || thump || zap || shimmer;
   }
 
   /** Low roar punch when a shot hits the middle dragon. */

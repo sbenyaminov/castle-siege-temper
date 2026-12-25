@@ -169,9 +169,9 @@ module game_room_record {
   type Team = TeamA | TeamB
   // Who fires this turn: a signed-in human, or the server AI (solo vs AI: the team with no humans at START_GAME).
   type Shooter = Human(User) | Bot | NoShooter
-  // The five mutually exclusive global effects. ONE field holds it, so "two global effects at once" cannot even be
+  // The six mutually exclusive global effects. ONE field holds it, so "two global effects at once" cannot even be
   // written down (the original kept two slots, worldEvent + skyWeather, and needed a runtime check for that).
-  type GlobalEffect = NoEffect | Tornado | RiverDragon | BloodMoon | DarkMoon | HeavyStorm
+  type GlobalEffect = NoEffect | Tornado | RiverDragon | BloodMoon | DarkMoon | HeavyStorm | LightningStorm
   type EndReason = NotEnded | CastleDestroyed | Abandoned | Forfeit
   type Weapon = BallistaArrow | CatapultBoulder | ArcaneFireball | DragonStrike
   type MissKind = NoMiss | MissGround | MissRiver | MissSpikes | MissOffmap | MissTimeout | MissDragonBlock | MissBarricade
@@ -966,7 +966,7 @@ module castle_siege {
   // It holds physics (fixed-point ballistics), bot (the AI's aim), weather (seeded effect dice) and turns (next-shooter
   // rotation). source_hash pins the exact source admission proved and compiled.
   pure val modules: List[ModuleDecl] = [
-    { name: "castle_engine", source_hash: "c17a1702f95c505f42593d0ab5a368e84a5b7fbcb78ae6b141dc8da06a9cdb98", form: PureModule, input: "EngineIn", answer: "EngineOut", constraints: [] },
+    { name: "castle_engine", source_hash: "7def3ba88848b50ab5f6ade865397a7303e12a726416e8236340d2b4ff8327ee", form: PureModule, input: "EngineIn", answer: "EngineOut", constraints: [] },
   ]
   pure val roles: List[str] = ["owner"]
   pure val statements: List[Statement] = [

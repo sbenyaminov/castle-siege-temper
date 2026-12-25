@@ -1,5 +1,6 @@
 import {
   GRAVITY,
+  LIGHTNING_SPEED_BOOST,
   dragonPatrolAt,
   skyGravityMultiplier,
   NO_HAZARDS,
@@ -38,7 +39,7 @@ import { STORM_DRAG, WEAPONS, damageFor, launchSpeed, type DamageBreakdown, type
  * wide loops up the funnel (0.55–0.85 s) and slingshot FORWARD (toward the enemy) at 0°..+5° above the horizon with a
  * 1.2–1.3× speed boost; a supercharged shot deals TORNADO_DAMAGE_MULTIPLIER× damage (see planSwirl); the patrolling River Dragon (dragonPatrolAt, driven by ShotInput.dragonClockMs) stops every shot except
  * Summon Dragon (miss "dragon_block").
- * Sky weather: Blood Moon 0.55× gravity, Dark Moon 1.55× gravity; Heavy Storm adds air drag (heavy on arrows, minimal on boulders).
+ * Sky weather: Blood Moon -0.30× upward anti-gravity, Dark Moon 1.55× gravity; Heavy Storm adds air drag (heavy on arrows, minimal on boulders); Lightning Storm spawns sky lightning bubbles (1.15× speed & stackable 2× damage).
  *
  * Aim is locked to the FORWARD hemisphere: angle is clamped to [-90, +90] and horizontal velocity is
  * direction × speed × cos(angle) with cos ≥ 0, so a shot never flies backwards behind its own castle.
@@ -141,6 +142,8 @@ export type ShotResult = {
   readonly steps: number;
   /** True when the river tornado captured (whirled and ejected) this shot. */
   readonly vortexCaptured: boolean;
+  /** Number of distinct Lightning Storm sky bubbles pierced by this shot (each stacks 2× damage). */
+  readonly lightningHits: number;
 };
 
 export const clampAngle = (deg: number): number => (Number.isFinite(deg) ? Math.min(Math.max(deg, MIN_ANGLE_DEG), MAX_ANGLE_DEG) : 45);
@@ -234,7 +237,20 @@ export function swirlPoint(sw: Swirl, k: number): SwirlPoint {
   return { x: sw.axisX + r * Math.sin(theta), y: sw.y0 + (sw.y1 - sw.y0) * ease + SWIRL_TILT * r * depth, theta, depth };
 }
 
-type Body = { x: number; y: number; vx: number; vy: number; deflectedByVortex: boolean; swirl: Swirl | null; swirlStep: number };
+type LightningHitEvent = { readonly bubbleIdx: number; readonly x: number; readonly y: number; readonly level: number };
+
+type Body = {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  deflectedByVortex: boolean;
+  swirl: Swirl | null;
+  swirlStep: number;
+  chargedMask: number;
+  lightningHits: number;
+  lastLightningHit: LightningHitEvent | null;
+};
 
 /** Launch state: every weapon leaves the single front Ranger launch point (CastleDef.origins all share it). */
 export function launchState(input: Pick<ShotInput, "map" | "team" | "weapon" | "angleDeg" | "power">): { x: number; y: number; vx: number; vy: number } {
@@ -248,12 +264,12 @@ export function launchState(input: Pick<ShotInput, "map" | "team" | "weapon" | "
 }
 
 function initialBody(input: ShotInput): Body {
-  return { ...launchState(input), deflectedByVortex: false, swirl: null, swirlStep: 0 };
+  return { ...launchState(input), deflectedByVortex: false, swirl: null, swirlStep: 0, chargedMask: 0, lightningHits: 0, lastLightningHit: null };
 }
 
 /**
  * Constant accelerations of a free-flying projectile (px/s², y down). Newtonian free fall: gravity is a constant
- * downward pull g = GRAVITY × weapon.gravityScale × sky multiplier (Blood Moon 0.55×, Dark Moon 1.55×), and wind a
+ * pull g = GRAVITY × weapon.gravityScale × sky multiplier (Blood Moon -0.30× anti-gravity, Dark Moon 1.55×), and wind a
  * constant horizontal push scaled by the weapon's mass. Heavy Storm adds velocity-proportional drag on top (see step).
  */
 export function freeFallAccel(input: Pick<ShotInput, "weapon" | "wind" | "windY" | "skyWeather">): { readonly ax: number; readonly ay: number } {
@@ -265,6 +281,7 @@ export function freeFallAccel(input: Pick<ShotInput, "weapon" | "wind" | "windY"
 }
 
 function step(b: Body, input: ShotInput): void {
+  b.lastLightningHit = null;
   const sw = b.swirl;
   if (sw) {
     // Captured: scripted whirl around the funnel axis, then the seeded slingshot ejection.
@@ -293,6 +310,19 @@ function step(b: Body, input: ShotInput): void {
   b.y += b.vy * DT + 0.5 * ay * DT * DT;
   b.vx += ax * DT;
   b.vy += ay * DT;
+  const bubbles = input.skyWeather?.kind === "lightning_storm" ? input.skyWeather.bubbles : [];
+  for (let idx = 0; idx < bubbles.length; idx++) {
+    const bbl = bubbles[idx]!;
+    const dx = b.x - bbl.x;
+    const dy = b.y - bbl.y;
+    if ((b.chargedMask & (1 << idx)) === 0 && dx * dx + dy * dy <= bbl.radius * bbl.radius) {
+      b.chargedMask |= 1 << idx;
+      b.lightningHits += 1;
+      b.vx *= LIGHTNING_SPEED_BOOST;
+      b.vy *= LIGHTNING_SPEED_BOOST;
+      b.lastLightningHit = { bubbleIdx: idx, x: b.x, y: b.y, level: b.lightningHits };
+    }
+  }
   const v = input.hazards?.vortex;
   // Captured at most once per shot; after ejection it flies freely (and can hit either castle).
   if (v && !b.deflectedByVortex && inVortex(v, b)) {
@@ -309,7 +339,7 @@ function zoneDistance(rect: Rect, px: number, py: number): number {
   return dx === 0 ? dy : dy === 0 ? dx : Math.sqrt(dx * dx + dy * dy);
 }
 
-function castleHit(castle: CastleDef, p: Point, reach: number, weapon: WeaponId): ShotOutcome | null {
+function castleHit(castle: CastleDef, p: Point, reach: number, weapon: WeaponId, lightningHits: number): ShotOutcome | null {
   const core = castle.core;
   const px = p.x;
   const py = p.y;
@@ -343,7 +373,7 @@ function castleHit(castle: CastleDef, p: Point, reach: number, weapon: WeaponId)
   }
   d = zoneDistance(castle.backTower, px, py);
   if (d <= reach && d < bestD && !(inCourtyard && d > 0)) best = "tower";
-  return best ? hit(castle.team, best, weapon) : null;
+  return best ? hit(castle.team, best, weapon, lightningHits) : null;
 }
 
 /**
@@ -351,14 +381,14 @@ function castleHit(castle: CastleDef, p: Point, reach: number, weapon: WeaponId)
  * fire; outgoing shots ignore the shooter's own castle, so Back Tower Catapults clear their own Front Tower). Once the
  * River Vortex has deflected the shot, BOTH castles are checked, so a ricochet can damage the shooter's own castle.
  */
-function collide(p: Point, input: ShotInput, world: World, deflected: boolean, stepIdx: number): ShotOutcome | null {
+function collide(p: Point, input: ShotInput, world: World, deflected: boolean, stepIdx: number, lightningHits: number): ShotOutcome | null {
   const w = WEAPONS[input.weapon];
   const enemy = world.castles[otherTeam(input.team)];
   const reach = w.radius + w.splashRadius;
-  const enemyHit = castleHit(enemy, p, reach, input.weapon);
+  const enemyHit = castleHit(enemy, p, reach, input.weapon, lightningHits);
   if (enemyHit) return enemyHit;
   if (deflected) {
-    const ownHit = castleHit(world.castles[input.team], p, reach, input.weapon);
+    const ownHit = castleHit(world.castles[input.team], p, reach, input.weapon, lightningHits);
     if (ownHit) return ownHit;
   }
   // Intact front barricades stop the shot for 0 castle damage. The shooter's own barricade only matters after a vortex ricochet.
@@ -379,8 +409,8 @@ function collide(p: Point, input: ShotInput, world: World, deflected: boolean, s
   return null;
 }
 
-function hit(team: TeamId, part: CastlePart, weapon: WeaponId): ShotOutcome {
-  return { kind: "hit", hitTeam: team, hitPart: part, damage: damageFor(weapon, part) };
+function hit(team: TeamId, part: CastlePart, weapon: WeaponId, lightningHits: number): ShotOutcome {
+  return { kind: "hit", hitTeam: team, hitPart: part, damage: damageFor(weapon, part, { lightningHits }) };
 }
 
 function toResult(outcome: ShotOutcome, b: Body, steps: number, captured: boolean): ShotResult {
@@ -395,6 +425,7 @@ function toResult(outcome: ShotOutcome, b: Body, steps: number, captured: boolea
     durationMs: Math.round(steps * DT * 1000),
     steps,
     vortexCaptured: captured,
+    lightningHits: b.lightningHits,
   };
 }
 
@@ -406,14 +437,21 @@ export function simulateShot(input: ShotInput): ShotResult {
     step(b, input);
     // Nothing collides while the tornado holds the shot.
     if (b.swirl) continue;
-    const outcome = collide(b, input, world, b.deflectedByVortex, i);
+    const outcome = collide(b, input, world, b.deflectedByVortex, i, b.lightningHits);
     if (outcome) return toResult(outcome, b, i, b.deflectedByVortex);
   }
   return toResult({ kind: "miss", miss: "timeout" }, b, MAX_STEPS, b.deflectedByVortex);
 }
 
 /** swirl is set on frames where the tornado holds the shot (depth = cos θ: > 0 in front of the funnel, < 0 behind). */
-export type TrajectoryPoint = { readonly x: number; readonly y: number; readonly tMs: number; readonly swirl?: { readonly depth: number; readonly theta: number; readonly axisX: number } };
+export type TrajectoryPoint = {
+  readonly x: number;
+  readonly y: number;
+  readonly tMs: number;
+  readonly swirl?: { readonly depth: number; readonly theta: number; readonly axisX: number };
+  readonly lightningLevel?: number;
+  readonly lightningHit?: { readonly bubbleIdx: number; readonly x: number; readonly y: number; readonly level: number };
+};
 
 /**
  * Sampled flight path for the client (aim preview and shot animation). Uses the exact same integrator as
@@ -428,13 +466,17 @@ export function sampleTrajectory(input: ShotInput, opts: { everySteps?: number; 
   for (let i = 1; i <= limit; i++) {
     step(b, input);
     const sw = b.swirl;
-    const done = sw ? false : collide(b, input, world, b.deflectedByVortex, i) !== null;
-    if (done || i % every === 0) {
+    const done = sw ? false : collide(b, input, world, b.deflectedByVortex, i, b.lightningHits) !== null;
+    if (done || i % every === 0 || b.lastLightningHit !== null) {
       const tMs = Math.round(i * DT * 1000);
+      const lightningFields = {
+        ...(b.lightningHits > 0 ? { lightningLevel: b.lightningHits } : {}),
+        ...(b.lastLightningHit ? { lightningHit: b.lastLightningHit } : {}),
+      };
       if (sw) {
         const p = swirlPoint(sw, b.swirlStep);
-        pts.push({ x: b.x, y: b.y, tMs, swirl: { depth: p.depth, theta: p.theta, axisX: sw.axisX } });
-      } else pts.push({ x: b.x, y: b.y, tMs });
+        pts.push({ x: b.x, y: b.y, tMs, swirl: { depth: p.depth, theta: p.theta, axisX: sw.axisX }, ...lightningFields });
+      } else pts.push({ x: b.x, y: b.y, tMs, ...lightningFields });
     }
     if (done) break;
   }

@@ -1,4 +1,6 @@
-import { PART_MULTIPLIER, type CastlePart } from "./world-map";
+import { LIGHTNING_DAMAGE_MULTIPLIER, PART_MULTIPLIER, type CastlePart } from "./world-map";
+
+export { LIGHTNING_DAMAGE_MULTIPLIER };
 
 /**
  * The four siege weapons (the 4th, Summon Dragon, is a high-risk finisher that costs the firing team its next turn). Every number here is authoritative: the server simulates with it and the client only
@@ -118,15 +120,45 @@ export function procFor(weaponId: WeaponId, rolled: boolean): DamageProc {
   return weaponId === "arcane_fireball" ? "burn" : "crit";
 }
 
+export type DamageOptions = {
+  readonly proc?: DamageProc | boolean;
+  readonly tornado?: boolean;
+  readonly lightningHits?: number;
+};
+
 /**
- * Zone damage: tower = base × 0.75 glancing, roof = base × 1.0 standard, core = base × 1.5 CORE, then × 1.25 on a
- * crit/burn proc, then × TORNADO_DAMAGE_MULTIPLIER (2) when the tornado supercharged the shot, rounded:
- * Math.round(baseDamage × PART_MULTIPLIER[part] × (proc ? 1.25 : 1) × (tornado ? 2 : 1)).
+ * Zone damage: tower = base × 0.75 glancing, roof = base × 1.0 standard, core = base × 2.0 CORE, then × 1.25 on a
+ * crit/burn proc, then × TORNADO_DAMAGE_MULTIPLIER (2) when the tornado supercharged the shot, then
+ * × LIGHTNING_DAMAGE_MULTIPLIER^lightningHits (2× per sky lightning bubble, stackable), rounded:
+ * Math.round(baseDamage × PART_MULTIPLIER[part] × (proc ? 1.25 : 1) × (tornado ? 2 : 1) × 2^lightningHits).
  * `critical` = core zone hit.
  */
-export function damageFor(weaponId: WeaponId, part: CastlePart, proc = false, tornado = false): DamageBreakdown {
+export function damageFor(weaponId: WeaponId, part: CastlePart, opts?: DamageOptions): DamageBreakdown;
+export function damageFor(weaponId: WeaponId, part: CastlePart, proc?: boolean, tornado?: boolean, lightningHits?: number): DamageBreakdown;
+export function damageFor(
+  weaponId: WeaponId,
+  part: CastlePart,
+  procOrOpts: boolean | DamageOptions = false,
+  tornadoArg = false,
+  lightningHitsArg = 0,
+): DamageBreakdown {
   const w = WEAPONS[weaponId];
-  const direct = Math.round(w.baseDamage * PART_MULTIPLIER[part] * (proc ? CRIT_MULTIPLIER : 1) * (tornado ? TORNADO_DAMAGE_MULTIPLIER : 1));
+  let hasProc = false;
+  let tornado = false;
+  let lightningHits = 0;
+  if (typeof procOrOpts === "object" && procOrOpts !== null) {
+    hasProc = typeof procOrOpts.proc === "boolean" ? procOrOpts.proc : procOrOpts.proc !== undefined && procOrOpts.proc !== "none";
+    tornado = procOrOpts.tornado ?? false;
+    lightningHits = procOrOpts.lightningHits ?? 0;
+  } else {
+    hasProc = procOrOpts;
+    tornado = tornadoArg;
+    lightningHits = lightningHitsArg;
+  }
+  const lightningMult = Math.pow(LIGHTNING_DAMAGE_MULTIPLIER, Math.max(0, lightningHits));
+  const direct = Math.round(
+    w.baseDamage * PART_MULTIPLIER[part] * (hasProc ? CRIT_MULTIPLIER : 1) * (tornado ? TORNADO_DAMAGE_MULTIPLIER : 1) * lightningMult,
+  );
   return { direct, burn: 0, total: direct, critical: part === "core" };
 }
 

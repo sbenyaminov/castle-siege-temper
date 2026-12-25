@@ -94,20 +94,28 @@ export const WorldEventSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("dragon"), turnsLeft: z.number().int().min(1).max(8).default(4), dragon: DragonBlockerSchema }),
 ]);
 
-/** Sky weather, one of the five mutually exclusive global effects, lasting 2–3 full rounds (old snapshots: ≤ 8 turns). */
+/** Sky lightning bubble during Lightning Storm (see world-map.ts LightningBubble). */
+export const LightningBubbleSchema = z.object({
+  x: finite,
+  y: finite,
+  radius: finite,
+});
+
+/** Sky weather, one of the six mutually exclusive global effects, lasting 2–3 full rounds (old snapshots: ≤ 8 turns). */
 export const SkyWeatherSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("clear") }),
   z.object({ kind: z.literal("blood_moon"), turnsLeft: z.number().int().min(1).max(8) }),
   z.object({ kind: z.literal("dark_moon"), turnsLeft: z.number().int().min(1).max(8) }),
   z.object({ kind: z.literal("heavy_storm"), turnsLeft: z.number().int().min(1).max(8) }),
+  z.object({ kind: z.literal("lightning_storm"), turnsLeft: z.number().int().min(1).max(8), bubbles: z.array(LightningBubbleSchema) }),
 ]);
-export const GlobalEffectKindSchema = z.enum(["tornado", "dragon", "blood_moon", "dark_moon", "heavy_storm"]);
+export const GlobalEffectKindSchema = z.enum(["tornado", "dragon", "blood_moon", "dark_moon", "heavy_storm", "lightning_storm"]);
 
 /** Anti-streak weather memory (see world-map.ts WeatherCooldown). Absent in older snapshots: defaults to no cooldown. */
 export const WeatherCooldownSchema = z.object({
   tornado: z.number().int().min(0).max(8),
   sky: z.number().int().min(0).max(8),
-  lastSky: z.enum(["blood_moon", "dark_moon", "heavy_storm"]).nullable(),
+  lastSky: z.enum(["blood_moon", "dark_moon", "heavy_storm", "lightning_storm"]).nullable(),
   /** The last global effect that ended (never repeats back-to-back). Absent in older snapshots. */
   lastGlobal: GlobalEffectKindSchema.nullable().default(null),
 });

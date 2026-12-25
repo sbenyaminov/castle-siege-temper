@@ -32,9 +32,9 @@ module game_room_record {
   type Team = TeamA | TeamB
   // Who fires this turn: a signed-in human, or the server AI (solo vs AI: the team with no humans at START_GAME).
   type Shooter = Human(User) | Bot | NoShooter
-  // The five mutually exclusive global effects. ONE field holds it, so "two global effects at once" cannot even be
+  // The six mutually exclusive global effects. ONE field holds it, so "two global effects at once" cannot even be
   // written down (the original kept two slots, worldEvent + skyWeather, and needed a runtime check for that).
-  type GlobalEffect = NoEffect | Tornado | RiverDragon | BloodMoon | DarkMoon | HeavyStorm
+  type GlobalEffect = NoEffect | Tornado | RiverDragon | BloodMoon | DarkMoon | HeavyStorm | LightningStorm
   type EndReason = NotEnded | CastleDestroyed | Abandoned | Forfeit
   type Weapon = BallistaArrow | CatapultBoulder | ArcaneFireball | DragonStrike
   type MissKind = NoMiss | MissGround | MissRiver | MissSpikes | MissOffmap | MissTimeout | MissDragonBlock | MissBarricade

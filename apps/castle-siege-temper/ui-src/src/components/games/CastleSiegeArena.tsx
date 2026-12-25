@@ -48,7 +48,7 @@ const TAP_SLOP_PX = 6;
 const MIN_SHOT_POWER = 0.08;
 
 type Drag = { kind: "aim" | "pan"; pointerId: number; start: Point; cur: Point; lastX: number; moved: boolean; samples: { x: number; t: number }[] };
-type EffectId = "vortex" | "dragon" | "bloodmoon" | "darkmoon" | "storm" | "mist";
+type EffectId = "vortex" | "dragon" | "bloodmoon" | "darkmoon" | "storm" | "lightning" | "mist";
 type EffectChip = { readonly id: EffectId; readonly icon: string; readonly status: string };
 type GuideTab = "effects" | "weapons" | "damage";
 
@@ -63,11 +63,13 @@ function effectCopy(kind: AnnounceKind, team: string, windMph = 0): EffectCopy {
     case "dragon":
       return { name: "River Dragon", tag: "Blocks Shots", line: "Patrols the river — hit it and it strikes back", outTitle: "River Dragon Leaves", outLine: "The sky over the river is clear", anim: "cs-swoop", glow: "rgba(255,150,80,0.35)" };
     case "blood_moon":
-      return { name: "Blood Moon", tag: "Low Gravity", line: "Low gravity — arrows fly farther and flatter", outTitle: "Blood Moon Fades", outLine: "Gravity is back to normal", anim: "cs-moon-rise", glow: "rgba(255,70,60,0.42)" };
+      return { name: "Blood Moon", tag: "Anti-Gravity", line: "Anti-gravity — shots curve gently upward instead of dropping", outTitle: "Blood Moon Fades", outLine: "Gravity pulls downward again", anim: "cs-moon-rise", glow: "rgba(255,70,60,0.42)" };
     case "dark_moon":
       return { name: "Dark Moon", tag: "Heavy Gravity", line: "Heavy gravity — shots drop faster", outTitle: "Dark Moon Fades", outLine: "Gravity is back to normal", anim: "cs-moon-sink", glow: "rgba(140,100,255,0.45)" };
     case "heavy_storm":
       return { name: "Heavy Storm", tag: "Slows Shots", line: "Driving rain slows down light shots", outTitle: "Heavy Storm Clears", outLine: "Shots fly freely again", anim: "cs-flash", glow: "rgba(170,200,255,0.35)" };
+    case "lightning_storm":
+      return { name: "Lightning Storm", tag: "2× Charge", line: "Aim through sky lightning bubbles to supercharge shots (2× dmg, stackable!)", outTitle: "Lightning Storm Clears", outLine: "The sky bubbles fade away", anim: "cs-flash", glow: "rgba(90,220,255,0.48)" };
     case "mist":
       return { name: "Arcane Mist", tag: "Hides " + team, line: "Hides " + team + "'s castle from enemy view", outTitle: "Arcane Mist Clears", outLine: team + "'s castle is visible again", anim: "cs-chip-in", glow: "rgba(200,180,255,0.4)" };
   }
@@ -175,6 +177,7 @@ function effectChips(s: RoomState, names: Readonly<Record<TeamId, string>>): Eff
   if (s.skyWeather.kind === "blood_moon") out.push({ id: "bloodmoon", icon: "🌕", status: roundsText(s.skyWeather.turnsLeft) });
   if (s.skyWeather.kind === "dark_moon") out.push({ id: "darkmoon", icon: "🌑", status: roundsText(s.skyWeather.turnsLeft) });
   if (s.skyWeather.kind === "heavy_storm") out.push({ id: "storm", icon: "🌧️", status: roundsText(s.skyWeather.turnsLeft) });
+  if (s.skyWeather.kind === "lightning_storm") out.push({ id: "lightning", icon: "⚡", status: roundsText(s.skyWeather.turnsLeft) });
   for (const t of ["A", "B"] as const) {
     const m = s.arcaneMist[t];
     if (m.activeTurnsLeft > 0) out.push({ id: "mist", icon: "🌫️", status: names[t] + " · " + roundsText(m.activeTurnsLeft) });
@@ -186,9 +189,10 @@ function effectChips(s: RoomState, names: Readonly<Record<TeamId, string>>): Eff
 const EFFECT_GUIDE: readonly (readonly [EffectId, string, string])[] = [
   ["vortex", "🌪️ Tornado", "Inhales shots, whirls them 1–2 loops, then slingshots them forward (0–5° up), faster and glowing, for 2× damage."],
   ["dragon", "🐉 River Dragon", "Patrols the river and blocks shots — hit him and he strikes your castle back."],
-  ["bloodmoon", "🌕 Blood Moon", "Low gravity — arrows fly farther and flatter."],
+  ["bloodmoon", "🌕 Blood Moon", "Anti-gravity — gravity pulls shots upward instead of down. Aim lower to arc up into the enemy castle."],
   ["darkmoon", "🌑 Dark Moon", "Heavy gravity — shots drop faster. Aim higher or harder."],
   ["storm", "🌧️ Heavy Storm", "Driving rain slows light shots; Boulders punch through."],
+  ["lightning", "⚡ Lightning Storm", "Aim through floating sky lightning bubbles for a 15% speed boost and 2× damage — hit multiple bubbles to stack (4×, 8×+)!"],
   ["mist", "🌫️ Arcane Mist", "Hides a trailing castle from enemy view."],
 ];
 
@@ -870,7 +874,7 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
                   [
                     ["🏰 Outer Towers", "Glance (0.75×)"],
                     ["🏠 Tower Tops", "Normal (1×)"],
-                    ["🎯 Center Keep", "Core Hit (1.5×)"],
+                    ["🎯 Center Keep", "Core Hit (2×)"],
                     ["✨ Crit / Burn", "15% bonus, stacks with zone"],
                     ["🪵 Barricade", "Blocks one shot, then breaks"],
                     ["💧 River", "Splash — miss"],

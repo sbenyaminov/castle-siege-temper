@@ -5,7 +5,7 @@
 // Everything else in the UI is the playground's code, copied verbatim.
 import { AI_SHOOTER_ID } from "@/lib/games/castle-siege/ai";
 import { Rng } from "@/lib/games/castle-siege/clock";
-import { damageStage, makeDragonBlocker, makeVortex, mapFromSeed } from "@/lib/games/castle-siege/world-map";
+import { damageStage, makeDragonBlocker, makeLightningBubbles, makeVortex, mapFromSeed, type GlobalEffectKind, type SkyWeatherKind } from "@/lib/games/castle-siege/world-map";
 import {
   ErrorCodeSchema, LobbyEventSchema, ServerEventSchema,
   type ClientCommand, type ErrorCode, type LobbyEvent, type LobbyRoomSummary, type RoomState, type ServerEvent, type ShotRecord, type TeamIdT,
@@ -91,8 +91,8 @@ const WEAPON_NAMES: Record<WeaponId, string> = { ballista_arrow: "BallistaArrow"
 const MISS: Record<string, ShotRecord["miss"]> = { NoMiss: null, MissGround: "ground", MissRiver: "river", MissSpikes: "spikes", MissOffmap: "offmap", MissTimeout: "timeout", MissDragonBlock: "dragon_block", MissBarricade: "barricade" };
 const PART: Record<string, ShotRecord["hitPart"]> = { NoPart: null, Tower: "tower", Roof: "roof", Core: "core" };
 const PROC: Record<string, ShotRecord["proc"]> = { NoProc: "none", CritProc: "crit", BurnProc: "burn" };
-const SKY: Record<string, "blood_moon" | "dark_moon" | "heavy_storm"> = { BloodMoon: "blood_moon", DarkMoon: "dark_moon", HeavyStorm: "heavy_storm" };
-const GLOBAL: Record<string, "tornado" | "dragon" | "blood_moon" | "dark_moon" | "heavy_storm"> = { Tornado: "tornado", RiverDragon: "dragon", ...SKY };
+const SKY: Record<string, SkyWeatherKind> = { BloodMoon: "blood_moon", DarkMoon: "dark_moon", HeavyStorm: "heavy_storm", LightningStorm: "lightning_storm" };
+const GLOBAL: Record<string, GlobalEffectKind> = { Tornado: "tornado", RiverDragon: "dragon", ...SKY };
 const END: Record<string, RoomState["endReason"]> = { NotEnded: null, CastleDestroyed: "castle_destroyed", Abandoned: "abandoned", Forfeit: "forfeit" };
 
 function shotOf(f: Fields): ShotRecord | null {
@@ -126,7 +126,12 @@ export function toRoomState(roomId: string, version: number, f: Fields): RoomSta
     : effect === "RiverDragon" && turnsLeft > 0 ? { kind: "dragon", turnsLeft, dragon: makeDragonBlocker(new Rng(seed)) }
     : { kind: "none" };
   const sky = SKY[effect];
-  const skyWeather: RoomState["skyWeather"] = sky && turnsLeft > 0 ? { kind: sky, turnsLeft } : { kind: "clear" };
+  const skyWeather: RoomState["skyWeather"] =
+    effect === "LightningStorm" && turnsLeft > 0
+      ? { kind: "lightning_storm", turnsLeft, bubbles: makeLightningBubbles(new Rng(seed)) }
+      : sky && sky !== "lightning_storm" && turnsLeft > 0
+        ? { kind: sky, turnsLeft }
+        : { kind: "clear" };
   const stats: RoomState["stats"] = {};
   const sh = mapOf(f.s_shots), hi = mapOf(f.s_hits), cr = mapOf(f.s_crits), dm = mapOf(f.s_damage);
   for (const id of sh.keys()) stats[id] = { shots: num(sh.get(id)), hits: num(hi.get(id)), crits: num(cr.get(id)), damage: num(dm.get(id)) };

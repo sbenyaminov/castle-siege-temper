@@ -257,7 +257,11 @@ function delayTurn<T extends Pick<RoomState, "turn">>(t: T, ms: number): T {
 }
 
 type WeatherFields = Pick<RoomState, "worldEvent" | "skyWeather" | "weatherCooldown">;
-const weatherFields = (w: Required<WeatherSlots>): WeatherFields => ({ worldEvent: w.worldEvent, skyWeather: w.skyWeather, weatherCooldown: { ...w.cooldown } });
+const weatherFields = (w: Required<WeatherSlots>): WeatherFields => ({
+  worldEvent: w.worldEvent,
+  skyWeather: w.skyWeather.kind === "lightning_storm" ? { kind: "lightning_storm", turnsLeft: w.skyWeather.turnsLeft, bubbles: [...w.skyWeather.bubbles] } : w.skyWeather,
+  weatherCooldown: { ...w.cooldown },
+});
 
 /** Weather slots (+ anti-streak cooldowns) + Arcane Mist after one completed turn (shot or timeout). */
 function advanceAfterTurn(s: RoomState, completedTurn: number, rng: Rng): WeatherFields & { arcaneMist: RoomState["arcaneMist"] } {
@@ -592,8 +596,8 @@ function resolveShot(
   // Symmetric crit/burn proc, rolled from the room's persisted seeded RNG on every castle hit.
   const rng = rngIn ?? new Rng(s.rngState);
   const proc: DamageProc = hit ? procFor(cmd.weapon, rng.next() < CRIT_CHANCE) : "none";
-  // Slingshot out of the river tornado: supercharged, TORNADO_DAMAGE_MULTIPLIER× damage.
-  const dealt = hit ? damageFor(cmd.weapon, hit.hitPart, proc !== "none", r.vortexCaptured) : null;
+  // Slingshot out of the river tornado or pierced Lightning Storm bubbles: supercharged damage multipliers stack.
+  const dealt = hit ? damageFor(cmd.weapon, hit.hitPart, { proc, tornado: r.vortexCaptured, lightningHits: r.lightningHits }) : null;
   if (hit && dealt) damageCastle(hit.hitTeam, dealt.total);
   const prev = s.stats[userId] ?? emptyStats();
   // Per-player stats are for humans only (the AI is not a player and never appears on the leaderboard).
