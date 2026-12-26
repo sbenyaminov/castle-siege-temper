@@ -575,11 +575,11 @@ function resolveShot(
   const dragonHit = outcome.kind === "miss" && outcome.miss === "dragon_block";
   let arcaneMist = s.arcaneMist;
   let lastStandTeam: TeamId | null = null;
-  /** Apply damage to a castle, honoring the guaranteed 1-HP Last Stand (never received Arcane Mist yet). */
-  const damageCastle = (t: TeamId, amount: number): void => {
+  /** Apply damage to a castle, honoring the guaranteed 1-HP Last Stand (skipped on Center Core Instant KO). */
+  const damageCastle = (t: TeamId, amount: number, allowLastStand = true): void => {
     const c = castles[t];
     let hp = Math.max(0, c.hp - amount);
-    if (hp <= 0 && c.hp > 0 && arcaneMist[t].usedCount === 0 && s.matchConfig.effectsEnabled) {
+    if (allowLastStand && hp <= 0 && c.hp > 0 && arcaneMist[t].usedCount === 0 && s.matchConfig.effectsEnabled) {
       hp = 1;
       arcaneMist = { ...arcaneMist, [t]: { activeTurnsLeft: ARCANE_MIST_TURNS, usedCount: 1 } };
       lastStandTeam = t;
@@ -596,9 +596,13 @@ function resolveShot(
   // Symmetric crit/burn proc, rolled from the room's persisted seeded RNG on every castle hit.
   const rng = rngIn ?? new Rng(s.rngState);
   const proc: DamageProc = hit ? procFor(cmd.weapon, rng.next() < CRIT_CHANCE) : "none";
-  // Slingshot out of the river tornado or pierced Lightning Storm bubbles: supercharged damage multipliers stack.
-  const dealt = hit ? damageFor(cmd.weapon, hit.hitPart, { proc, tornado: r.vortexCaptured, lightningHits: r.lightningHits }) : null;
-  if (hit && dealt) damageCastle(hit.hitTeam, dealt.total);
+  // Slingshot out of the river tornado, pierced Lightning Storm bubbles, and Moonshot airtime stack; Center Core is TRUE INSTANT KO.
+  const normalDealt = hit
+    ? damageFor(cmd.weapon, hit.hitPart, { proc, tornado: r.vortexCaptured, lightningHits: r.lightningHits, airSec: r.airSec })
+    : null;
+  const isCoreKo = hit !== null && hit.hitPart === "core";
+  const dealtTotal = hit && normalDealt ? (isCoreKo ? Math.min(10000, Math.max(castles[hit.hitTeam].hp, normalDealt.total)) : normalDealt.total) : 0;
+  if (hit && normalDealt) damageCastle(hit.hitTeam, dealtTotal, !isCoreKo);
   const prev = s.stats[userId] ?? emptyStats();
   // Per-player stats are for humans only (the AI is not a player and never appears on the leaderboard).
   const stats =
@@ -610,7 +614,7 @@ function resolveShot(
             shots: prev.shots + 1,
             hits: prev.hits + (hit ? 1 : 0),
             crits: prev.crits + (proc !== "none" ? 1 : 0),
-            damage: prev.damage + (dealt ? dealt.total : 0),
+            damage: prev.damage + dealtTotal,
           },
         };
   const shot: ShotRecord = {
@@ -625,7 +629,7 @@ function resolveShot(
     hitTeam: r.hitTeam,
     hitPart: r.hitPart,
     miss: outcome.kind === "miss" ? outcome.miss : null,
-    damage: dealt ? dealt.direct : 0,
+    damage: dealtTotal,
     burn: 0,
     critical: hit ? hit.damage.critical : false,
     proc,

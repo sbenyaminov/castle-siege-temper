@@ -18,7 +18,7 @@ import { GAME_PACING, showcaseRunMs } from "./pacing";
  * Pure data + pure functions only: no DOM, no Node, no wall clock, no unseeded randomness.
  */
 
-export const WORLD_WIDTH = 2600;
+export const WORLD_WIDTH = 2800;
 export const WORLD_HEIGHT = 580;
 /** Downward acceleration in px/s² before each weapon's gravityScale. */
 export const GRAVITY = 600;
@@ -63,11 +63,11 @@ export function isInRiver(p: Point): boolean {
 export const BASE_PLATEAU_Y = 370;
 /** Each team's hill elevation is rolled independently: BASE_PLATEAU_Y ± PLATEAU_VARIATION (smaller y = higher hill). */
 export const PLATEAU_VARIATION = 100;
-/** Distance of each keep's outer wall from its map edge. */
-export const BASE_CASTLE_INSET = 120;
+/** Distance of each keep's outer wall from its map edge (guarantees >=150px margin behind castles). */
+export const BASE_CASTLE_INSET = 220;
 export const SPACING_VARIATION = 70;
 /** Seeded unevenness of each side's mid-valley ridge (px, added to the knoll height). */
-export const RIDGE_VARIATION = 45;
+export const RIDGE_VARIATION = 80;
 
 export type SideConfig = {
   /** Hilltop (castle base) y. BASE_PLATEAU_Y ± PLATEAU_VARIATION. */
@@ -118,15 +118,15 @@ export function isValidMapConfig(c: WorldMapConfig): boolean {
 
 /**
  * Twin-Tower Castle hit zones:
- *  - tower: the tall front / back stone towers (0.75× glancing hit)
+ *  - tower: the tall front / back stone towers (0.60× glancing hit)
  *  - roof:  the tower rooftop battlements / spires (1.0× standard hit)
- *  - core:  the lower center keep + portcullis courtyard between the towers (2.0× CORE CRIT)
+ *  - core:  the lower center keep + portcullis courtyard between the towers (2.0× / INSTANT KO)
  */
 export type CastlePart = "tower" | "roof" | "core";
 export type DamageStage = "intact" | "cracked" | "burning" | "rubble";
 
 export const CASTLE_MAX_HP = 300;
-export const PART_MULTIPLIER: Readonly<Record<CastlePart, number>> = { tower: 0.75, roof: 1.0, core: 2.0 };
+export const PART_MULTIPLIER: Readonly<Record<CastlePart, number>> = { tower: 0.60, roof: 1.0, core: 2.0 };
 
 /** Each tower (including its roof) width. */
 export const TOWER_W = 72;
@@ -156,7 +156,7 @@ export const DRAGON_MOUTH_HEIGHT = 64;
 /** Flat ground between the castle's inner wall and the start of the hillside. */
 const PLATEAU_MARGIN = 70;
 /** Base height of the mid-slope knoll (ridge) on each hillside. */
-const BASE_KNOLL = 14;
+const BASE_KNOLL = 18;
 
 export type WeaponOriginId = "ballista_arrow" | "catapult_boulder" | "arcane_fireball" | "dragon_strike";
 
@@ -258,14 +258,21 @@ export type World = {
 const smoothstep = (t: number): number => t * t * (3 - 2 * t);
 
 /** Hill profile measured from a team's own map edge (d = 0 at the edge, RIVER.x0 at its riverbank). */
-function hillY(d: number, side: SideConfig): number {
+function hillY(d: number, side: SideConfig, seed: number, isB: boolean): number {
   const plateauEnd = side.inset + CASTLE_W + PLATEAU_MARGIN;
   if (d <= plateauEnd) return side.plateauY;
   if (d < RIVER.x0) {
-    // Grassy hillside rolling down from the plateau to the riverbank, with a seeded uneven ridge mid-slope.
+    // Grassy hillside rolling down from the plateau to the riverbank, with seeded uneven ridge + foothill wave.
     const t = (d - plateauEnd) / (RIVER.x0 - plateauEnd);
-    const knoll = Math.sin(t * Math.PI) * (BASE_KNOLL + side.ridge);
-    return side.plateauY + (BANK_Y - side.plateauY) * smoothstep(t) - knoll;
+    const knoll1 = Math.sin(t * Math.PI) * (BASE_KNOLL + side.ridge);
+    const h = ((seed >>> 0) ^ (isB ? 0x9e3779b9 : 0x85ebca6b)) >>> 0;
+    const waveAmp = 14 + (h % 29);
+    const wavePhase = (((h >>> 8) & 0xff) / 255) * Math.PI * 2;
+    const knoll2 = Math.sin(t * Math.PI * 2 + wavePhase) * waveAmp * Math.sin(t * Math.PI);
+    const raw = side.plateauY + (BANK_Y - side.plateauY) * smoothstep(t) - knoll1 - knoll2;
+    const hiCap = Math.min(side.plateauY, BANK_Y) - 65;
+    const loCap = BANK_Y + 6;
+    return Math.min(loCap, Math.max(hiCap, raw));
   }
   return RIVER.bedY;
 }
@@ -283,7 +290,7 @@ export function buildWorld(config: WorldMapConfig): World {
     castles: { A: castleFor("A", config.A), B: castleFor("B", config.B) },
     getTerrainY: (x: number) => {
       const cx = Math.min(Math.max(x, 0), WORLD_WIDTH);
-      return cx <= WORLD_WIDTH / 2 ? hillY(cx, config.A) : hillY(WORLD_WIDTH - cx, config.B);
+      return cx <= WORLD_WIDTH / 2 ? hillY(cx, config.A, config.seed, false) : hillY(WORLD_WIDTH - cx, config.B, config.seed, true);
     },
   };
   if (worldCache.size > 256) worldCache.clear();
@@ -455,10 +462,10 @@ export const VORTEX_TOP_Y = -40;
 /** River Dragon patrol box: horizontal / vertical sway amplitudes (px) and the band its base height stays in. */
 export const DRAGON_AMP_X_MIN = 65;
 export const DRAGON_AMP_X_MAX = 95;
-export const DRAGON_AMP_Y_MIN = 45;
-export const DRAGON_AMP_Y_MAX = 65;
-export const DRAGON_BASE_Y_MIN = 190;
-export const DRAGON_BASE_Y_MAX = 260;
+export const DRAGON_AMP_Y_MIN = 90;
+export const DRAGON_AMP_Y_MAX = 125;
+export const DRAGON_BASE_Y_MIN = 165;
+export const DRAGON_BASE_Y_MAX = 225;
 
 export function makeDragonBlocker(rng: Rng): DragonBlocker {
   // Legacy x-jitter draw, kept (and ignored) so the seeded hazard sequence stays stable.
@@ -468,7 +475,7 @@ export function makeDragonBlocker(rng: Rng): DragonBlocker {
   return {
     // Patrol is centered squarely over the river.
     x: RIVER_CENTER_X,
-    y: Math.min(DRAGON_BASE_Y_MAX, Math.max(DRAGON_BASE_Y_MIN, rawY)),
+    y: Math.min(DRAGON_BASE_Y_MAX, Math.max(DRAGON_BASE_Y_MIN, rawY - 30)),
     radius,
     ampX: rng.int(DRAGON_AMP_X_MIN, DRAGON_AMP_X_MAX),
     ampY: rng.int(DRAGON_AMP_Y_MIN, DRAGON_AMP_Y_MAX),
@@ -508,24 +515,25 @@ export function hazardsOf(ev: WorldEvent): TurnHazards {
 /** Floating charged sky bubble during Lightning Storm: shooting through boosts speed and stacks 2× damage. */
 export type LightningBubble = { readonly x: number; readonly y: number; readonly radius: number };
 export const LIGHTNING_BUBBLE_RADIUS = 28;
-export const LIGHTNING_SPEED_BOOST = 1.15;
+export const LIGHTNING_SPEED_BOOST = 1.10;
 export const LIGHTNING_DAMAGE_MULTIPLIER = 2;
 
 /**
  * Deterministic Lightning Storm sky bubbles (bit-for-bit identical to Rust castle_engine.rs make_lightning_bubbles):
- * 3–5 well-spaced bubbles floating symmetrically across the 2600px river valley sky.
+ * 4–6 well-spaced bubbles floating symmetrically across the 2800px river valley sky (lower valley + high sky).
  */
 export function makeLightningBubbles(rng: Rng): LightningBubble[] {
-  const count = 3 + Math.floor(rng.next() * 3);
+  const rawCount = 4 + Math.floor(rng.next() * 3);
+  const count = Math.min(6, Math.max(4, rawCount));
   const bubbles: LightningBubble[] = [];
   for (let i = 0; i < count; i++) {
     let placedX = 0;
     let placedY = 0;
     let placed = false;
     for (let attempt = 0; attempt < 40; attempt++) {
-      const x = 620 + rng.next() * 1360;
-      const y = 75 + rng.next() * 220;
-      if (bubbles.every((o) => Math.abs(x - o.x) >= 160 && (x - o.x) * (x - o.x) + (y - o.y) * (y - o.y) >= 200 * 200)) {
+      const x = 680 + rng.next() * 1440;
+      const y = 70 + rng.next() * 315;
+      if (bubbles.every((o) => Math.abs(x - o.x) >= 125 && (x - o.x) * (x - o.x) + (y - o.y) * (y - o.y) >= 155 * 155)) {
         placedX = x;
         placedY = y;
         placed = true;
@@ -534,8 +542,8 @@ export function makeLightningBubbles(rng: Rng): LightningBubble[] {
     }
     if (!placed) {
       const denom = count > 1 ? count - 1 : 1;
-      placedX = 660 + (i / denom) * 1280;
-      placedY = 95 + ((i * 73) % 175);
+      placedX = 710 + (i / denom) * 1380;
+      placedY = 85 + ((i * 67) % 280);
     }
     bubbles.push({ x: Math.round(placedX), y: Math.round(placedY), radius: LIGHTNING_BUBBLE_RADIUS });
   }
@@ -545,10 +553,10 @@ export function makeLightningBubbles(rng: Rng): LightningBubble[] {
 /**
  * Sky weather (RoomState.skyWeather), lasting a random 2–3 full rounds:
  *  - clear
- *  - blood_moon: gentle upward anti-gravity (gravity × BLOOD_MOON_GRAVITY_SCALE)
+ *  - blood_moon: strong upward anti-gravity (gravity × BLOOD_MOON_GRAVITY_SCALE)
  *  - dark_moon: heavy gravity (gravity × DARK_MOON_GRAVITY_SCALE)
  *  - heavy_storm: extra air drag, heavy on light Ballista Arrows, minimal on heavy Catapult Boulders
- *  - lightning_storm: floating sky lightning bubbles that boost speed (1.15×) and stack 2× damage
+ *  - lightning_storm: floating sky lightning bubbles that boost speed (1.10×) and stack 2× damage
  */
 export type SkyWeather =
   | { readonly kind: "clear" }
@@ -556,8 +564,8 @@ export type SkyWeather =
   | { readonly kind: "lightning_storm"; readonly turnsLeft: number; readonly bubbles: readonly LightningBubble[] };
 
 export const NO_SKY_WEATHER = { kind: "clear" } as const satisfies SkyWeather;
-/** Blood Moon: gentle upward anti-gravity so shots curve upward instead of dropping. */
-export const BLOOD_MOON_GRAVITY_SCALE = -0.30;
+/** Blood Moon: strong upward anti-gravity so shots curve upward instead of dropping. */
+export const BLOOD_MOON_GRAVITY_SCALE = -0.90;
 /** Dark Moon: noticeably heavier, steeper drops. */
 export const DARK_MOON_GRAVITY_SCALE = 1.55;
 

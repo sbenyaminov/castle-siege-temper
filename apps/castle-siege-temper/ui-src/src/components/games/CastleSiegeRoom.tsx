@@ -11,6 +11,7 @@ import { gameAudio } from "@/lib/games/castle-siege/audio";
 
 import { parseGamesHost } from "@/lib/games/rooms";
 import { CastleSiegeArenaSlot } from "./CastleSiegeArenaSlot";
+import { onVictoryFinaleReady } from "./castle-siege/renderer";
 
 /** HUD clock granularity (ms). */
 const HUD_TICK_MS = 250;
@@ -331,6 +332,9 @@ export function CastleSiegeRoom({ roomId }: { roomId: string }) {
   const [status, setStatus] = useState<ConnectionStatus | "offline">(HOST ? "connecting" : "offline");
   const [now, setNow] = useState(() => Math.floor(Date.now() / HUD_TICK_MS) * HUD_TICK_MS);
   const [toast, setToast] = useState<string | null>(null);
+  // Delay the Victory modal until the cinematic Dragon Firebreath & castle explosion finale finishes.
+  const sawPlayingRef = useRef(false);
+  const [finaleDone, setFinaleDone] = useState(false);
 
   useEffect(() => {
     if (!HOST) return;
@@ -375,10 +379,42 @@ export function CastleSiegeRoom({ roomId }: { roomId: string }) {
     return () => window.clearTimeout(id);
   }, [toast]);
 
-  // Shot launch/impact/hazard sounds are played by the arena renderer, in sync with the replayed flight.
+  // Delay the Victory modal until the Dragon Firebreath finale destroys the castle into burning ruins.
+  const winner = view.state?.winner ?? null;
+  const lastHitPart = view.state?.lastShot?.hitPart ?? null;
   useEffect(() => {
-    if (phase === "finished") void gameAudio().play("victory_fanfare");
-  }, [phase]);
+    if (phase === "playing") {
+      sawPlayingRef.current = true;
+      setFinaleDone(false);
+      return;
+    }
+    if (phase === "lobby") {
+      sawPlayingRef.current = false;
+      setFinaleDone(false);
+      return;
+    }
+    if (phase === "finished") {
+      if (!sawPlayingRef.current || !winner) {
+        setFinaleDone(true);
+        return;
+      }
+      setFinaleDone(false);
+      const unsub = onVictoryFinaleReady(() => setFinaleDone(true));
+      // Safety fallback in case the canvas tab is throttled/backgrounded.
+      const fallbackMs = lastHitPart === "core" ? 6800 : 5800;
+      const timer = window.setTimeout(() => setFinaleDone(true), fallbackMs);
+      return () => {
+        unsub();
+        window.clearTimeout(timer);
+      };
+    }
+  }, [phase, winner, lastHitPart]);
+
+  // Play the victory fanfare as the Victory modal fades in over the smoking ruins (never colliding with Dragon SFX).
+  const showVictoryModal = phase === "finished" && finaleDone;
+  useEffect(() => {
+    if (showVictoryModal) void gameAudio().play("victory_fanfare");
+  }, [showVictoryModal]);
 
   const s = view.state;
   const me = s?.players.find((p) => p.userId === view.you) ?? null;
@@ -487,8 +523,8 @@ export function CastleSiegeRoom({ roomId }: { roomId: string }) {
             </div>
           ) : null}
           <CastleSiegeArenaSlot view={view} now={now} onAim={onAim} onShoot={onShoot} onLeave={leave} />
-          {s.phase === "finished" ? (
-            <div className="fixed inset-0 z-40 grid place-items-center bg-[color-mix(in_srgb,var(--bg)_45%,transparent)] backdrop-blur-sm">
+          {showVictoryModal ? (
+            <div className="fade fixed inset-0 z-40 grid place-items-center bg-[color-mix(in_srgb,var(--bg)_45%,transparent)] backdrop-blur-sm">
               <div className="glass-pop pop w-[min(88vw,360px)] rounded-3xl p-6 text-center">
                 <div className="mx-auto mb-3 h-4 w-4 rounded-full" style={{ background: s.winner ? TEAM_COLOR[s.winner] : "var(--faint)" }} aria-hidden="true" />
                 <h2 className="text-[26px] font-semibold tracking-[-0.03em]">{s.winner ? `${resolveTeamName(s, s.winner)} wins` : "Draw"}</h2>

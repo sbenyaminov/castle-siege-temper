@@ -42,11 +42,16 @@ export const SOUND_EVENTS = [
   "timer_tick",
   "timer_tick_hi",
   "lightning_strike",
+  "core_ko",
+  "dragon_swoop_roar",
+  "dragon_charge",
+  "dragon_firebreath",
+  "castle_explode",
 ] as const;
 export type SoundEvent = (typeof SOUND_EVENTS)[number];
 
 /** Events produced only by synthesis (no sample files). */
-export const SYNTH_EVENTS = ["victory_fanfare", "catapult_heavy", "dragon_hit", "blood_moon", "weather_shift", "vortex_eject", "dark_moon", "effect_out", "mist_in", "wind_gust", "timer_tick", "timer_tick_hi", "lightning_strike"] as const;
+export const SYNTH_EVENTS = ["victory_fanfare", "catapult_heavy", "dragon_hit", "blood_moon", "weather_shift", "vortex_eject", "dark_moon", "effect_out", "mist_in", "wind_gust", "timer_tick", "timer_tick_hi", "lightning_strike", "core_ko", "dragon_swoop_roar", "dragon_charge", "dragon_firebreath", "castle_explode"] as const;
 type SynthEvent = (typeof SYNTH_EVENTS)[number];
 export type SampledEvent = Exclude<SoundEvent, SynthEvent>;
 
@@ -274,6 +279,11 @@ export class GameAudio {
     if (event === "timer_tick_hi") return this.timerTick(ctx, volume, true);
     if (event === "vortex_eject") return this.vortexEject(ctx, volume);
     if (event === "lightning_strike") return this.lightningStrike(ctx, volume);
+    if (event === "core_ko") return this.coreKo(ctx, volume);
+    if (event === "dragon_swoop_roar") return this.dragonSwoopRoar(ctx, volume);
+    if (event === "dragon_charge") return this.dragonCharge(ctx, volume);
+    if (event === "dragon_firebreath") return this.dragonFirebreath(ctx, volume);
+    if (event === "castle_explode") return this.castleExplode(ctx, volume);
     const files = SOUND_FILES[event];
     const level = (EVENT_LEVEL[event] ?? SAMPLE_LEVEL) * volume;
     let started = false;
@@ -632,6 +642,83 @@ export class GameAudio {
     const zap = this.tone(ctx, "sawtooth", 240, 1180, 0.24, 0.16 * volume, 0.025);
     const shimmer = this.tone(ctx, "triangle", 520, 1760, 0.22, 0.14 * volume, 0.035);
     return snap || crack || thump || zap || shimmer;
+  }
+
+  /** Center Core INSTANT KO: resonant bronze gong + deep sub impact + heroic harmonic ring. */
+  private coreKo(ctx: AudioContextLike, volume: number): boolean {
+    const boom = this.tone(ctx, "sine", 135, 34, 0.7, 0.75 * volume, 0);
+    const gongA = this.tone(ctx, "triangle", 293.66, 288, 1.1, 0.32 * volume, 0.01);
+    const gongB = this.tone(ctx, "sine", 440, 436, 1.0, 0.24 * volume, 0.02);
+    const gongC = this.tone(ctx, "triangle", 587.33, 584, 0.95, 0.18 * volume, 0.03);
+    const crack = this.noiseBurst(ctx, 0.22, 0.55 * volume, "bandpass", 1600, 400, 1.1, 0);
+    return boom || gongA || gongB || gongC || crack;
+  }
+
+  /** Victory Dragon swoop-in roar: fierce descending sawtooth growl + wind-shear rush. */
+  private dragonSwoopRoar(ctx: AudioContextLike, volume: number): boolean {
+    const whoosh = this.noiseBurst(ctx, 0.72, 0.52 * volume, "bandpass", 280, 1400, 0.9, 0);
+    const roarA = this.tone(ctx, "sawtooth", 210, 68, 0.68, 0.34 * volume, 0.06);
+    const roarB = this.tone(ctx, "sawtooth", 142, 48, 0.62, 0.32 * volume, 0.1);
+    const sub = this.tone(ctx, "sine", 110, 36, 0.65, 0.5 * volume, 0.05);
+    return whoosh || roarA || roarB || sub;
+  }
+
+  /** 2-second escalating dragon firebreath charge-up: rising sub tremor + molten plasma harmonic swell. */
+  private dragonCharge(ctx: AudioContextLike, volume: number): boolean {
+    if (!this.bus) return false;
+    let ok = false;
+    try {
+      const t0 = ctx.currentTime + 0.02;
+      const dur = 1.95;
+      const voices: readonly [string, number, number, number][] = [
+        ["sine", 46, 138, 0.42],
+        ["sawtooth", 92, 340, 0.16],
+        ["triangle", 184, 720, 0.12],
+        ["sine", 368, 1240, 0.07],
+      ];
+      for (const [type, f0, f1, vol] of voices) {
+        const o = ctx.createOscillator();
+        o.type = type;
+        o.frequency.setValueAtTime(f0, t0);
+        o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * 0.25 * volume), t0 + 0.45);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * volume), t0 + dur - 0.08);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur + 0.05);
+        o.connect(g);
+        g.connect(this.bus);
+        o.start(t0);
+        o.stop(t0 + dur + 0.08);
+        ok = true;
+      }
+    } catch {
+      /* ignore */
+    }
+    this.noiseBurst(ctx, 1.85, 0.24 * volume, "bandpass", 260, 2200, 1.2, 0.05);
+    return ok;
+  }
+
+  /** 1.5-second roaring dragon firebreath inferno jet + hail-of-fire crackles. */
+  private dragonFirebreath(ctx: AudioContextLike, volume: number): boolean {
+    const jet = this.noiseBurst(ctx, 1.48, 0.72 * volume, "bandpass", 1400, 360, 0.75, 0);
+    const sizzle = this.noiseBurst(ctx, 1.35, 0.45 * volume, "highpass", 1800, 900, 0.8, 0.04);
+    const furnace = this.tone(ctx, "sawtooth", 96, 52, 1.42, 0.34 * volume, 0);
+    const sub = this.tone(ctx, "sine", 78, 36, 1.45, 0.55 * volume, 0);
+    this.noiseBurst(ctx, 0.28, 0.42 * volume, "lowpass", 900, 220, 0.9, 0.35);
+    this.noiseBurst(ctx, 0.28, 0.45 * volume, "lowpass", 950, 240, 0.9, 0.78);
+    this.noiseBurst(ctx, 0.3, 0.48 * volume, "lowpass", 1050, 220, 0.9, 1.15);
+    return jet || sizzle || furnace || sub;
+  }
+
+  /** Massive castle explosion & stone collapse boom. */
+  private castleExplode(ctx: AudioContextLike, volume: number): boolean {
+    const sub = this.tone(ctx, "sine", 140, 26, 0.95, 0.88 * volume, 0);
+    const punch = this.tone(ctx, "triangle", 95, 28, 0.65, 0.48 * volume, 0);
+    const blast = this.noiseBurst(ctx, 0.85, 0.82 * volume, "lowpass", 1800, 140, 0.7, 0);
+    const crumble1 = this.noiseBurst(ctx, 0.55, 0.5 * volume, "bandpass", 720, 190, 1.1, 0.14);
+    const crumble2 = this.noiseBurst(ctx, 0.48, 0.38 * volume, "bandpass", 540, 140, 1.3, 0.36);
+    return sub || punch || blast || crumble1 || crumble2;
   }
 
   /** Low roar punch when a shot hits the middle dragon. */

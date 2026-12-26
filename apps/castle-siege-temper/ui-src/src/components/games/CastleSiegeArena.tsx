@@ -42,8 +42,11 @@ export type CastleSiegeArenaProps = {
 };
 
 const DOCK_ORDER: readonly WeaponId[] = ["ballista_arrow", "arcane_fireball", "catapult_boulder", "dragon_strike"];
-/** Full power at ~180 CSS px of drag. */
-const FULL_POWER_DRAG_PX = 180;
+/** Responsive full-power drag distance: effortless 100% pull on phones (120–165 CSS px). */
+const fullPowerDragPx = (): number => {
+  const w = typeof window !== "undefined" ? (window.visualViewport?.width ?? window.innerWidth) : 800;
+  return Math.min(165, Math.max(120, Math.round(w * 0.22)));
+};
 const TAP_SLOP_PX = 6;
 const MIN_SHOT_POWER = 0.08;
 
@@ -63,13 +66,13 @@ function effectCopy(kind: AnnounceKind, team: string, windMph = 0): EffectCopy {
     case "dragon":
       return { name: "River Dragon", tag: "Blocks Shots", line: "Patrols the river — hit it and it strikes back", outTitle: "River Dragon Leaves", outLine: "The sky over the river is clear", anim: "cs-swoop", glow: "rgba(255,150,80,0.35)" };
     case "blood_moon":
-      return { name: "Blood Moon", tag: "Anti-Gravity", line: "Anti-gravity — shots curve gently upward instead of dropping", outTitle: "Blood Moon Fades", outLine: "Gravity pulls downward again", anim: "cs-moon-rise", glow: "rgba(255,70,60,0.42)" };
+      return { name: "Blood Moon", tag: "Anti-Gravity", line: "Anti-Gravity (strong upward pull) — shots curve upward instead of dropping", outTitle: "Blood Moon Fades", outLine: "Gravity pulls downward again", anim: "cs-moon-rise", glow: "rgba(255,70,60,0.42)" };
     case "dark_moon":
       return { name: "Dark Moon", tag: "Heavy Gravity", line: "Heavy gravity — shots drop faster", outTitle: "Dark Moon Fades", outLine: "Gravity is back to normal", anim: "cs-moon-sink", glow: "rgba(140,100,255,0.45)" };
     case "heavy_storm":
       return { name: "Heavy Storm", tag: "Slows Shots", line: "Driving rain slows down light shots", outTitle: "Heavy Storm Clears", outLine: "Shots fly freely again", anim: "cs-flash", glow: "rgba(170,200,255,0.35)" };
     case "lightning_storm":
-      return { name: "Lightning Storm", tag: "2× Charge", line: "Aim through sky lightning bubbles to supercharge shots (2× dmg, stackable!)", outTitle: "Lightning Storm Clears", outLine: "The sky bubbles fade away", anim: "cs-flash", glow: "rgba(90,220,255,0.48)" };
+      return { name: "Lightning Storm", tag: "2× Charge", line: "Aim through 4–6 sky lightning orbs (+10% speed, stackable 2× dmg!)", outTitle: "Lightning Storm Clears", outLine: "The sky bubbles fade away", anim: "cs-flash", glow: "rgba(90,220,255,0.48)" };
     case "mist":
       return { name: "Arcane Mist", tag: "Hides " + team, line: "Hides " + team + "'s castle from enemy view", outTitle: "Arcane Mist Clears", outLine: team + "'s castle is visible again", anim: "cs-chip-in", glow: "rgba(200,180,255,0.4)" };
   }
@@ -189,10 +192,10 @@ function effectChips(s: RoomState, names: Readonly<Record<TeamId, string>>): Eff
 const EFFECT_GUIDE: readonly (readonly [EffectId, string, string])[] = [
   ["vortex", "🌪️ Tornado", "Inhales shots, whirls them 1–2 loops, then slingshots them forward (0–5° up), faster and glowing, for 2× damage."],
   ["dragon", "🐉 River Dragon", "Patrols the river and blocks shots — hit him and he strikes your castle back."],
-  ["bloodmoon", "🌕 Blood Moon", "Anti-gravity — gravity pulls shots upward instead of down. Aim lower to arc up into the enemy castle."],
+  ["bloodmoon", "🌕 Blood Moon", "Anti-Gravity (strong upward pull) — shots curve sharply upward. Aim lower to arc up into the enemy castle."],
   ["darkmoon", "🌑 Dark Moon", "Heavy gravity — shots drop faster. Aim higher or harder."],
   ["storm", "🌧️ Heavy Storm", "Driving rain slows light shots; Boulders punch through."],
-  ["lightning", "⚡ Lightning Storm", "Aim through floating sky lightning bubbles for a 15% speed boost and 2× damage — hit multiple bubbles to stack (4×, 8×+)!"],
+  ["lightning", "⚡ Lightning Storm", "4–6 sky lightning orbs (+10% speed, stackable 2× dmg — hit multiple orbs for 4×, 8×+!)."],
   ["mist", "🌫️ Arcane Mist", "Hides a trailing castle from enemy view."],
 ];
 
@@ -490,7 +493,7 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
       const back = (d.start.x - d.cur.x) * dir;
       const up = d.cur.y - d.start.y;
       const angle = (Math.atan2(up, Math.abs(back)) * 180) / Math.PI;
-      const next = { angleDeg: Math.round(clampAngle(angle)), power: Math.round(clampPower(Math.hypot(back, up) / FULL_POWER_DRAG_PX) * 100) / 100 };
+      const next = { angleDeg: Math.round(clampAngle(angle)), power: Math.round(clampPower(Math.hypot(back, up) / fullPowerDragPx()) * 100) / 100 };
       dragScreenRef.current = { origin: d.start, point: d.cur };
       aimRef.current = next;
       streamAim({ ...next, weapon: activeWeapon }, false);
@@ -872,10 +875,11 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
               <div>
                 {(
                   [
-                    ["🏰 Outer Towers", "Glance (0.75×)"],
-                    ["🏠 Tower Tops", "Normal (1×)"],
-                    ["🎯 Center Keep", "Core Hit (2×)"],
-                    ["✨ Crit / Burn", "15% bonus, stacks with zone"],
+                    ["🏰 Sides (Towers)", "Glance (0.6×)"],
+                    ["🏠 Top (Roofs)", "Normal (1.0×)"],
+                    ["👑 Center Keep (Core)", "INSTANT KO!"],
+                    ["🌙 Moonshot", "+0.25× dmg/sec past 1.5s air time"],
+                    ["✨ Crit / Burn", "25% bonus, stacks with zone"],
                     ["🪵 Barricade", "Blocks one shot, then breaks"],
                     ["💧 River", "Splash — miss"],
                   ] as const

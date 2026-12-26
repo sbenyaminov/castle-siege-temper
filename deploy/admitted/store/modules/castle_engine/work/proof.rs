@@ -367,10 +367,10 @@ impl Rng {
 
 // ── The world (world-map.ts): terrain, rivers, castles, all from one seed ──────────────────────────────────────
 
-pub fn world_w() -> f64 { 2600.0 }
+pub fn world_w() -> f64 { 2800.0 }
 pub fn world_h() -> f64 { 580.0 }
-pub fn river_x0() -> f64 { 1130.0 }
-pub fn river_x1() -> f64 { 1470.0 }
+pub fn river_x0() -> f64 { 1230.0 }
+pub fn river_x1() -> f64 { 1570.0 }
 pub fn river_surface() -> f64 { 506.0 }
 pub fn river_bed() -> f64 { 560.0 }
 pub fn bank_y() -> f64 { 492.0 }
@@ -394,11 +394,11 @@ pub struct MapCfg { pub seed: u32, pub a: SideCfg, pub b: SideCfg }
 pub fn map_from_seed(seed: u32) -> MapCfg {
     let mut rng = Rng { state: seed };
     let a_p = 370.0 + rng.int(-100.0, 100.0);
-    let a_i = 120.0 + rng.int(-70.0, 70.0);
-    let a_r = rng.int(-45.0, 45.0);
+    let a_i = 220.0 + rng.int(-70.0, 70.0);
+    let a_r = rng.int(-80.0, 80.0);
     let b_p = 370.0 + rng.int(-100.0, 100.0);
-    let b_i = 120.0 + rng.int(-70.0, 70.0);
-    let b_r = rng.int(-45.0, 45.0);
+    let b_i = 220.0 + rng.int(-70.0, 70.0);
+    let b_r = rng.int(-80.0, 80.0);
     MapCfg { seed, a: SideCfg { plateau_y: a_p, inset: a_i, ridge: a_r }, b: SideCfg { plateau_y: b_p, inset: b_i, ridge: b_r } }
 }
 
@@ -436,21 +436,28 @@ pub fn castle_for(team: u8, side: &SideCfg) -> Castle {
 }
 
 /// Hill profile measured from a team's own map edge (hillY).
-pub fn hill_y(d: f64, side: &SideCfg) -> f64 {
+pub fn hill_y(d: f64, side: &SideCfg, seed: u32, is_b: bool) -> f64 {
     let plateau_end = side.inset + castle_w() + 70.0;
     if d <= plateau_end { return side.plateau_y; }
     if d < river_x0() {
         let t = (d - plateau_end) / (river_x0() - plateau_end);
-        let knoll = (t * pi()).sin() * (14.0 + side.ridge);
+        let knoll1 = (t * pi()).sin() * (18.0 + side.ridge);
+        let h: u32 = seed ^ (if is_b { 0x9e3779b9u32 } else { 0x85ebca6bu32 });
+        let wave_amp = 14.0 + ((h % 29u32) as f64);
+        let wave_phase = ((((h >> 8u32) & 0xffu32) as f64) / 255.0) * pi() * 2.0;
+        let knoll2 = (t * pi() * 2.0 + wave_phase).sin() * wave_amp * (t * pi()).sin();
         let smooth = t * t * (3.0 - 2.0 * t);
-        return side.plateau_y + (bank_y() - side.plateau_y) * smooth - knoll;
+        let raw = side.plateau_y + (bank_y() - side.plateau_y) * smooth - knoll1 - knoll2;
+        let hi_cap = fmin(side.plateau_y, bank_y()) - 65.0;
+        let lo_cap = bank_y() + 6.0;
+        return fmin(lo_cap, fmax(hi_cap, raw));
     }
     river_bed()
 }
 
 pub fn terrain_y(map: &MapCfg, x: f64) -> f64 {
     let cx = fmin(fmax(x, 0.0), world_w());
-    if cx <= world_w() / 2.0 { hill_y(cx, &map.a) } else { hill_y(world_w() - cx, &map.b) }
+    if cx <= world_w() / 2.0 { hill_y(cx, &map.a, map.seed, false) } else { hill_y(world_w() - cx, &map.b, map.seed, true) }
 }
 
 // ── Wind (windVectorForMatch): one constant vector per match, in 1/1000 px/s² ───────────────────────────────────
@@ -494,25 +501,25 @@ pub fn make_dragon(rng: &mut Rng) -> Dragon {
     let raw_y = rng.int(150.0, 300.0);
     let radius = rng.int(42.0, 64.0);
     let amp_x = rng.int(65.0, 95.0);
-    let amp_y = rng.int(45.0, 65.0);
+    let amp_y = rng.int(90.0, 125.0);
     let freq_x = 0.9 + rng.next() * 0.35;
     let freq_y = 1.6 + rng.next() * 0.5;
     let phase_x = rng.next() * pi() * 2.0;
     let phase_y = rng.next() * pi() * 2.0;
-    Dragon { x: river_center(), y: fmin(260.0, fmax(190.0, raw_y)), radius, amp_x, amp_y, freq_x, freq_y, phase_x, phase_y }
+    Dragon { x: river_center(), y: fmin(225.0, fmax(165.0, raw_y - 30.0)), radius, amp_x, amp_y, freq_x, freq_y, phase_x, phase_y }
 }
 
-/// makeLightningBubbles: 3..=5 sky lightning orbs over the valley ([620, 1980] x [75, 295]), spaced |dx|>=160 & dist>=200.
+/// makeLightningBubbles: 4..=6 sky lightning orbs over the valley ([680, 2120] x [70, 385]), spaced |dx|>=125 & dist>=155.
 pub fn make_lightning_bubbles(rng: &mut Rng) -> (res: Vec<Bubble>)
-    ensures res@.len() <= 5,
+    ensures res@.len() <= 6,
 {
-    let raw_count = 3.0 + (rng.next() * 3.0).floor();
+    let raw_count = 4.0 + (rng.next() * 3.0).floor();
     let count_i = raw_count as i64;
-    let count: usize = if count_i < 3 { 3 } else if count_i > 5 { 5 } else { count_i as usize };
+    let count: usize = if count_i < 4 { 4 } else if count_i > 6 { 6 } else { count_i as usize };
     let mut bubbles: Vec<Bubble> = Vec::new();
     let mut i: usize = 0;
     while i < count
-        invariant bubbles@.len() == i, i <= count, count <= 5,
+        invariant bubbles@.len() == i, i <= count, count <= 6,
         decreases count - i
     {
         let mut placed = false;
@@ -520,14 +527,14 @@ pub fn make_lightning_bubbles(rng: &mut Rng) -> (res: Vec<Bubble>)
         let mut by = 0.0f64;
         let mut attempt: u8 = 0;
         while attempt < 40 && !placed decreases 40 - attempt {
-            let cx = 620.0 + rng.next() * 1360.0;
-            let cy = 75.0 + rng.next() * 220.0;
+            let cx = 680.0 + rng.next() * 1440.0;
+            let cy = 70.0 + rng.next() * 315.0;
             let mut ok = true;
             let mut k: usize = 0;
             while k < bubbles.len() && ok decreases bubbles.len() - k {
                 let dx = cx - bubbles[k].x;
                 let dy = cy - bubbles[k].y;
-                if fabs(dx) < 160.0 || dx * dx + dy * dy < 200.0 * 200.0 {
+                if fabs(dx) < 125.0 || dx * dx + dy * dy < 155.0 * 155.0 {
                     ok = false;
                 }
                 k = k + 1;
@@ -541,8 +548,8 @@ pub fn make_lightning_bubbles(rng: &mut Rng) -> (res: Vec<Bubble>)
         }
         if !placed {
             let denom = if count > 1 { (count - 1) as f64 } else { 1.0 };
-            bx = 660.0 + ((i as f64) / denom) * 1280.0;
-            by = 95.0 + (((i * 73) % 175) as f64);
+            bx = 710.0 + ((i as f64) / denom) * 1380.0;
+            by = 85.0 + (((i * 67) % 280) as f64);
         }
         bubbles.push(Bubble { x: js_round(bx), y: js_round(by), r: 28.0 });
         i = i + 1;
@@ -575,9 +582,9 @@ pub struct WeaponDef {
 }
 
 pub fn weapon_def(w: u8) -> WeaponDef {
-    if w == 0 { WeaponDef { min_speed: 560.0, max_speed: 1560.0, gravity_scale: 0.55, mass: 4.0, base_damage: 22.0, splash: 0.0, radius: 3.0, storm_drag: 0.5 } }
+    if w == 0 { WeaponDef { min_speed: 560.0, max_speed: 1560.0, gravity_scale: 0.55, mass: 4.0, base_damage: 26.0, splash: 0.0, radius: 3.0, storm_drag: 0.5 } }
     else if w == 1 { WeaponDef { min_speed: 500.0, max_speed: 1500.0, gravity_scale: 1.1, mass: 90.0, base_damage: 44.0, splash: 0.0, radius: 12.0, storm_drag: 0.05 } }
-    else if w == 2 { WeaponDef { min_speed: 520.0, max_speed: 1320.0, gravity_scale: 0.8, mass: 10.0, base_damage: 32.0, splash: 36.0, radius: 8.0, storm_drag: 0.22 } }
+    else if w == 2 { WeaponDef { min_speed: 520.0, max_speed: 1320.0, gravity_scale: 0.8, mass: 10.0, base_damage: 32.0, splash: 24.0, radius: 8.0, storm_drag: 0.22 } }
     else { WeaponDef { min_speed: 700.0, max_speed: 1600.0, gravity_scale: 0.9, mass: 24.0, base_damage: 80.0, splash: 10.0, radius: 7.0, storm_drag: 0.18 } }
 }
 
@@ -590,24 +597,29 @@ pub fn lightning_mult(hits: u8) -> f64 {
     else if hits == 2 { 4.0 }
     else if hits == 3 { 8.0 }
     else if hits == 4 { 16.0 }
-    else { 32.0 }
+    else if hits == 5 { 32.0 }
+    else { 64.0 }
 }
 
-/// Zone damage: base × (tower 0.75 | roof 1.0 | core 2.0) × (proc 1.25) × (tornado 2) × (2^lightning_hits), rounded. part: 1 tower 2 roof 3 core.
-pub fn damage_for(w: u8, part: u8, proc_: bool, tornado: bool, lightning_hits: u8) -> (d: i64)
+pub fn moonshot_mult(air_sec: f64) -> f64 {
+    if air_sec <= 1.5 { 1.0 } else { fmin(2.5, 1.0 + (air_sec - 1.5) * 0.25) }
+}
+
+/// Zone damage: base × (proc 1.25) × (tornado 2) × (2^lightning_hits) × moonshot_mult(air_sec) × (tower 0.60 | roof 1.0 | core 2.0), rounded. part: 1 tower 2 roof 3 core.
+pub fn damage_for(w: u8, part: u8, proc_: bool, tornado: bool, lightning_hits: u8, air_sec: f64) -> (d: i64)
     ensures 0 <= d <= 10000,
 {
     let def = weapon_def(w);
-    let mult = if part == 1 { 0.75 } else if part == 2 { 1.0 } else { 2.0 };
-    let v = js_round(def.base_damage * mult * (if proc_ { 1.25 } else { 1.0 }) * (if tornado { 2.0 } else { 1.0 }) * lightning_mult(lightning_hits));
+    let mult = if part == 1 { 0.60 } else if part == 2 { 1.0 } else { 2.0 };
+    let v = js_round(def.base_damage * (if proc_ { 1.25 } else { 1.0 }) * (if tornado { 2.0 } else { 1.0 }) * lightning_mult(lightning_hits) * moonshot_mult(air_sec) * mult);
     let d = v as i64;
-    // Verus cannot reason about float values, so we clamp to the range the proof promises (max real 6400).
+    // Verus cannot reason about float values, so we clamp to the range the proof promises.
     if d < 0 { 0 } else if d > 10000 { 10000 } else { d }
 }
 
 // ── The projectile simulation (physics.ts simulateShot) ─────────────────────────────────────────────────────────
 
-/// sky codes: 0 clear, 1 Blood Moon (anti-gravity -0.30×), 2 Dark Moon (1.55×), 3 Heavy Storm (air drag), 4 Lightning Storm (sky bubbles)
+/// sky codes: 0 clear, 1 Blood Moon (anti-gravity -0.90×), 2 Dark Moon (1.55×), 3 Heavy Storm (air drag), 4 Lightning Storm (sky bubbles)
 pub struct ShotIn {
     pub team: u8, pub weapon: u8, pub angle: f64, pub power: f64, pub wind: f64, pub wind_y: f64,
     pub vortex: Option<Vortex>, pub dragon: Option<Dragon>, pub sky: u8, pub bubbles: Vec<Bubble>, pub clock_ms: f64, pub bar_a: bool, pub bar_b: bool,
@@ -617,7 +629,7 @@ pub struct ShotIn {
 /// part codes: 0 none, 1 tower, 2 roof, 3 core.   team codes: 0 A, 1 B, 2 nobody.
 pub struct ShotOut {
     pub hit_team: u8, pub part: u8, pub miss: u8, pub barricade_team: u8,
-    pub impact_x: f64, pub impact_y: f64, pub duration_ms: f64, pub captured: bool, pub lightning_hits: u8,
+    pub impact_x: f64, pub impact_y: f64, pub duration_ms: f64, pub captured: bool, pub lightning_hits: u8, pub air_sec: f64,
 }
 
 pub fn other(t: u8) -> u8 { if t == 0 { 1 } else { 0 } }
@@ -762,7 +774,7 @@ pub fn simulate_shot(map: &MapCfg, s: &ShotIn) -> ShotOut {
     let mut vy = neg(speed) * rad.sin();
     // freeFallAccel: wind scaled by mass, gravity × weapon × sky.
     let wf = wind_factor(w.mass);
-    let sky_mult = if s.sky == 1 { -0.30 } else if s.sky == 2 { 1.55 } else { 1.0 };
+    let sky_mult = if s.sky == 1 { -0.90 } else if s.sky == 2 { 1.55 } else { 1.0 };
     let wind = fmin(fmax(s.wind, -90.0), 90.0);
     let wind_y = fmin(fmax(s.wind_y, -60.0), 60.0);
     let ax0 = wind * wf;
@@ -772,6 +784,7 @@ pub fn simulate_shot(map: &MapCfg, s: &ShotIn) -> ShotOut {
     let mut swirl_step = 0.0f64;
     let mut charged_mask: u8 = 0;
     let mut lightning_hits: u8 = 0;
+    let mut air_steps: u32 = 0;
     let h = dt();
     for i in 1..721u32 {
         let fi = i as f64;
@@ -792,6 +805,7 @@ pub fn simulate_shot(map: &MapCfg, s: &ShotIn) -> ShotOut {
         }
         if release { swirl = None; }
         if !swirling {
+            if air_steps < 720 { air_steps = air_steps + 1; }
             let mut ax = ax0;
             let mut ay = ay0;
             if s.sky == 3 { ax = ax - vx * w.storm_drag; ay = ay - vy * w.storm_drag; }
@@ -800,7 +814,7 @@ pub fn simulate_shot(map: &MapCfg, s: &ShotIn) -> ShotOut {
             vx = vx + ax * h;
             vy = vy + ay * h;
             let mut bi: usize = 0;
-            while bi < s.bubbles.len() && bi < 5 decreases 5 - bi {
+            while bi < s.bubbles.len() && bi < 6 decreases 6 - bi {
                 let bit: u8 = 1u8 << (bi as u8);
                 if (charged_mask & bit) == 0 {
                     let dx = x - s.bubbles[bi].x;
@@ -808,9 +822,9 @@ pub fn simulate_shot(map: &MapCfg, s: &ShotIn) -> ShotOut {
                     let r = s.bubbles[bi].r;
                     if dx * dx + dy * dy <= r * r {
                         charged_mask = charged_mask | bit;
-                        if lightning_hits < 5 { lightning_hits = lightning_hits + 1; }
-                        vx = vx * 1.15;
-                        vy = vy * 1.15;
+                        if lightning_hits < 6 { lightning_hits = lightning_hits + 1; }
+                        vx = vx * 1.10;
+                        vy = vy * 1.10;
                     }
                 }
                 bi = bi + 1;
@@ -831,14 +845,14 @@ pub fn simulate_shot(map: &MapCfg, s: &ShotIn) -> ShotOut {
             match collide(map, &ca, &cb, s, x, y, deflected, fi) {
                 Some((t, part, miss, bt)) => {
                     return ShotOut { hit_team: t, part, miss, barricade_team: bt, impact_x: js_round(x * 100.0) / 100.0,
-                        impact_y: js_round(y * 100.0) / 100.0, duration_ms: js_round(fi * h * 1000.0), captured: deflected, lightning_hits };
+                        impact_y: js_round(y * 100.0) / 100.0, duration_ms: js_round(fi * h * 1000.0), captured: deflected, lightning_hits, air_sec: (air_steps as f64) * h };
                 }
                 None => {}
             }
         }
     }
     ShotOut { hit_team: 2, part: 0, miss: 5, barricade_team: 2, impact_x: js_round(x * 100.0) / 100.0,
-        impact_y: js_round(y * 100.0) / 100.0, duration_ms: js_round(720.0 * h * 1000.0), captured: deflected, lightning_hits }
+        impact_y: js_round(y * 100.0) / 100.0, duration_ms: js_round(720.0 * h * 1000.0), captured: deflected, lightning_hits, air_sec: (air_steps as f64) * h }
 }
 
 // ── Global effects (world-map.ts advanceWeather) and Arcane Mist ────────────────────────────────────────────────
@@ -1487,12 +1501,21 @@ pub fn call(input: Input) -> (answer: Option<Answer>)
         end_effect(&mut w, 2);
     }
     let proc_: u8 = if hit { if rng.next() < 0.15 { if weapon == 2 { 2 } else { 1 } } else { 0 } } else { 0 };
-    let dealt: i64 = if hit { damage_for(weapon, r.part, proc_ != 0, r.captured, r.lightning_hits) } else { 0 };
+    let normal_dmg: i64 = if hit { damage_for(weapon, r.part, proc_ != 0, r.captured, r.lightning_hits, r.air_sec) } else { 0 };
+    let mut dealt: i64 = normal_dmg;
     if hit {
         let ht = r.hit_team;
-        let (nh, stood) = damage_castle(if ht == 0 { hp_a } else { hp_b }, dealt, if ht == 0 { mist.a_used } else { mist.b_used }, effects_on);
-        if ht == 0 { hp_a = nh; } else { hp_b = nh; }
-        if stood { last_stand = ht; if ht == 0 { mist.a_left = 4; mist.a_used = 1; } else { mist.b_left = 4; mist.b_used = 1; } }
+        if r.part == 3 {
+            // Center Core hit = TRUE INSTANT KO (auto-win): drops target HP straight to 0, skipping Last Stand.
+            let target_hp = if ht == 0 { hp_a } else { hp_b };
+            let raw_dealt = if target_hp > normal_dmg { target_hp } else { normal_dmg };
+            dealt = if raw_dealt > 10000 { 10000 } else { raw_dealt };
+            if ht == 0 { hp_a = 0; } else { hp_b = 0; }
+        } else {
+            let (nh, stood) = damage_castle(if ht == 0 { hp_a } else { hp_b }, dealt, if ht == 0 { mist.a_used } else { mist.b_used }, effects_on);
+            if ht == 0 { hp_a = nh; } else { hp_b = nh; }
+            if stood { last_stand = ht; if ht == 0 { mist.a_left = 4; mist.a_used = 1; } else { mist.b_left = 4; mist.b_used = 1; } }
+        }
     }
     let mut skip_a = input.skip_a;
     let mut skip_b = input.skip_b;
