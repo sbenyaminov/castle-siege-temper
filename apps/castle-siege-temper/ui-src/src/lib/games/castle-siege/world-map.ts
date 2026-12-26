@@ -521,11 +521,17 @@ export const LIGHTNING_DAMAGE_MULTIPLIER = 2;
 
 /**
  * Deterministic Lightning Storm sky bubbles (bit-for-bit identical to Rust castle_engine.rs make_lightning_bubbles):
- * 4–6 well-spaced bubbles floating symmetrically across the 2800px river valley sky (lower valley + high sky).
+ * 4–6 well-spaced bubbles floating across the 2800px river valley sky, guaranteed well above terrain.
  */
-export function makeLightningBubbles(rng: Rng): LightningBubble[] {
+export function makeLightningBubbles(rng: Rng, map?: WorldMapConfig): LightningBubble[] {
   const rawCount = 4 + Math.floor(rng.next() * 3);
   const count = Math.min(6, Math.max(4, rawCount));
+  const getY = map ? buildWorld(map).getTerrainY : null;
+  const maxYFor = (x: number): number => {
+    if (!getY) return 137;
+    const groundY = Math.min(getY(x), getY(x - 32), getY(x + 32));
+    return Math.max(120, Math.min(365, groundY - 68));
+  };
   const bubbles: LightningBubble[] = [];
   for (let i = 0; i < count; i++) {
     let placedX = 0;
@@ -533,7 +539,8 @@ export function makeLightningBubbles(rng: Rng): LightningBubble[] {
     let placed = false;
     for (let attempt = 0; attempt < 40; attempt++) {
       const x = 680 + rng.next() * 1440;
-      const y = 70 + rng.next() * 315;
+      const maxY = maxYFor(x);
+      const y = 66 + rng.next() * (maxY - 66);
       if (bubbles.every((o) => Math.abs(x - o.x) >= 125 && (x - o.x) * (x - o.x) + (y - o.y) * (y - o.y) >= 155 * 155)) {
         placedX = x;
         placedY = y;
@@ -544,7 +551,8 @@ export function makeLightningBubbles(rng: Rng): LightningBubble[] {
     if (!placed) {
       const denom = count > 1 ? count - 1 : 1;
       placedX = 710 + (i / denom) * 1380;
-      placedY = 85 + ((i * 67) % 280);
+      const maxY = maxYFor(placedX);
+      placedY = Math.min(maxY, 75 + ((i * 67) % 240));
     }
     bubbles.push({ x: Math.round(placedX), y: Math.round(placedY), radius: LIGHTNING_BUBBLE_RADIUS });
   }
@@ -565,8 +573,8 @@ export type SkyWeather =
   | { readonly kind: "lightning_storm"; readonly turnsLeft: number; readonly bubbles: readonly LightningBubble[] };
 
 export const NO_SKY_WEATHER = { kind: "clear" } as const satisfies SkyWeather;
-/** Blood Moon: strong upward anti-gravity so shots curve upward instead of dropping. */
-export const BLOOD_MOON_GRAVITY_SCALE = -0.90;
+/** Blood Moon: upward anti-gravity so shots curve upward instead of dropping. */
+export const BLOOD_MOON_GRAVITY_SCALE = -0.675;
 /** Dark Moon: noticeably heavier, steeper drops. */
 export const DARK_MOON_GRAVITY_SCALE = 1.55;
 
@@ -626,11 +634,11 @@ export function cooldownAfterEnd(c: WeatherCooldown, kind: GlobalEffectKind): We
 }
 
 /** Build a fresh global effect of the given kind (2–3 full rounds). */
-export function makeGlobalEffect(kind: GlobalEffectKind, rng: Rng): { worldEvent: WorldEvent; skyWeather: SkyWeather } {
+export function makeGlobalEffect(kind: GlobalEffectKind, rng: Rng, map?: WorldMapConfig): { worldEvent: WorldEvent; skyWeather: SkyWeather } {
   const turnsLeft = rollEventTurns(rng);
   if (kind === "tornado") return { worldEvent: { kind: "tornado", turnsLeft, vortex: makeVortex(rng) }, skyWeather: NO_SKY_WEATHER };
   if (kind === "dragon") return { worldEvent: { kind: "dragon", turnsLeft, dragon: makeDragonBlocker(rng) }, skyWeather: NO_SKY_WEATHER };
-  if (kind === "lightning_storm") return { worldEvent: NO_WORLD_EVENT, skyWeather: { kind: "lightning_storm", turnsLeft, bubbles: makeLightningBubbles(rng) } };
+  if (kind === "lightning_storm") return { worldEvent: NO_WORLD_EVENT, skyWeather: { kind: "lightning_storm", turnsLeft, bubbles: makeLightningBubbles(rng, map) } };
   return { worldEvent: NO_WORLD_EVENT, skyWeather: { kind, turnsLeft } };
 }
 
@@ -648,9 +656,9 @@ export function pickGlobalEffect(rng: Rng, c: WeatherCooldown): GlobalEffectKind
 }
 
 /** Match start: always open with one global effect (the draw is kept so seeded streams stay stable). */
-export function initialWeather(rng: Rng): Required<WeatherSlots> {
+export function initialWeather(rng: Rng, map?: WorldMapConfig): Required<WeatherSlots> {
   if (rng.next() >= OPENING_EFFECT_CHANCE) return { worldEvent: NO_WORLD_EVENT, skyWeather: NO_SKY_WEATHER, cooldown: NO_WEATHER_COOLDOWN };
-  return { ...makeGlobalEffect(pickGlobalEffect(rng, NO_WEATHER_COOLDOWN), rng), cooldown: NO_WEATHER_COOLDOWN };
+  return { ...makeGlobalEffect(pickGlobalEffect(rng, NO_WEATHER_COOLDOWN), rng, map), cooldown: NO_WEATHER_COOLDOWN };
 }
 
 const tick = (turnsLeft: number): number => Math.min(turnsLeft - 1, MAX_EVENT_TURNS);
@@ -663,7 +671,7 @@ const tick = (turnsLeft: number): number => Math.min(turnsLeft - 1, MAX_EVENT_TU
  *  - The effect that just ended never comes straight back, and a tornado also waits TORNADO_COOLDOWN_TURNS.
  *  - Invariant: at most one global effect. A legacy snapshot holding both keeps its world event and drops the sky.
  */
-export function advanceWeather(w: WeatherSlots, completedTurn: number, rng: Rng): Required<WeatherSlots> {
+export function advanceWeather(w: WeatherSlots, completedTurn: number, rng: Rng, map?: WorldMapConfig): Required<WeatherSlots> {
   let worldEvent: WorldEvent = w.worldEvent;
   let skyWeather: SkyWeather = worldEvent.kind !== "none" ? NO_SKY_WEATHER : w.skyWeather;
   const prev = w.cooldown ?? NO_WEATHER_COOLDOWN;
@@ -690,7 +698,7 @@ export function advanceWeather(w: WeatherSlots, completedTurn: number, rng: Rng)
   }
   const boundary = completedTurn % TURNS_PER_ROUND === 0;
   if (boundary && worldEvent.kind === "none" && skyWeather.kind === "clear" && cooldown.sky === 0) {
-    const next = makeGlobalEffect(pickGlobalEffect(rng, cooldown), rng);
+    const next = makeGlobalEffect(pickGlobalEffect(rng, cooldown), rng, map);
     worldEvent = next.worldEvent;
     skyWeather = next.skyWeather;
   }

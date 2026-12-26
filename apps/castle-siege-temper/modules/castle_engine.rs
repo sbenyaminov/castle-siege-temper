@@ -243,8 +243,8 @@ pub fn make_dragon(rng: &mut Rng) -> Dragon {
     Dragon { x: river_center(), y: fmin(225.0, fmax(165.0, raw_y - 30.0)), radius, amp_x, amp_y, freq_x, freq_y, phase_x, phase_y }
 }
 
-/// makeLightningBubbles: 4..=6 sky lightning orbs over the valley ([680, 2120] x [70, 385]), spaced |dx|>=125 & dist>=155.
-pub fn make_lightning_bubbles(rng: &mut Rng) -> (res: Vec<Bubble>)
+/// makeLightningBubbles: 4..=6 sky lightning orbs over the valley ([680, 2120] x [66, max_y]), always well above terrain, spaced |dx|>=125 & dist>=155.
+pub fn make_lightning_bubbles(rng: &mut Rng, map: &MapCfg) -> (res: Vec<Bubble>)
     ensures res@.len() <= 6,
 {
     let raw_count = 4.0 + (rng.next() * 3.0).floor();
@@ -262,7 +262,12 @@ pub fn make_lightning_bubbles(rng: &mut Rng) -> (res: Vec<Bubble>)
         let mut attempt: u8 = 0;
         while attempt < 40 && !placed decreases 40 - attempt {
             let cx = 680.0 + rng.next() * 1440.0;
-            let cy = 70.0 + rng.next() * 315.0;
+            let ground_y = fmin(
+                terrain_y(map, cx),
+                fmin(terrain_y(map, cx - 32.0), terrain_y(map, cx + 32.0)),
+            );
+            let max_y = fmax(120.0, fmin(365.0, ground_y - 68.0));
+            let cy = 66.0 + rng.next() * (max_y - 66.0);
             let mut ok = true;
             let mut k: usize = 0;
             while k < bubbles.len() && ok decreases bubbles.len() - k {
@@ -283,7 +288,12 @@ pub fn make_lightning_bubbles(rng: &mut Rng) -> (res: Vec<Bubble>)
         if !placed {
             let denom = if count > 1 { (count - 1) as f64 } else { 1.0 };
             bx = 710.0 + ((i as f64) / denom) * 1380.0;
-            by = 85.0 + (((i * 67) % 280) as f64);
+            let ground_y = fmin(
+                terrain_y(map, bx),
+                fmin(terrain_y(map, bx - 32.0), terrain_y(map, bx + 32.0)),
+            );
+            let max_y = fmax(120.0, fmin(365.0, ground_y - 68.0));
+            by = fmin(max_y, 75.0 + (((i * 67) % 240) as f64));
         }
         bubbles.push(Bubble { x: js_round(bx), y: js_round(by), r: 28.0 });
         i = i + 1;
@@ -355,7 +365,7 @@ pub fn damage_for(w: u8, part: u8, proc_: bool, tornado: bool, lightning_hits: u
 
 // ── The projectile simulation (physics.ts simulateShot) ─────────────────────────────────────────────────────────
 
-/// sky codes: 0 clear, 1 Blood Moon (anti-gravity -0.90×), 2 Dark Moon (1.55×), 3 Heavy Storm (air drag), 4 Lightning Storm (sky bubbles)
+/// sky codes: 0 clear, 1 Blood Moon (anti-gravity -0.675×), 2 Dark Moon (1.55×), 3 Heavy Storm (air drag), 4 Lightning Storm (sky bubbles)
 pub struct ShotIn {
     pub team: u8, pub weapon: u8, pub angle: f64, pub power: f64, pub wind: f64, pub wind_y: f64,
     pub vortex: Option<Vortex>, pub dragon: Option<Dragon>, pub sky: u8, pub bubbles: Vec<Bubble>, pub clock_ms: f64, pub bar_a: bool, pub bar_b: bool,
@@ -510,7 +520,7 @@ pub fn simulate_shot(map: &MapCfg, s: &ShotIn) -> ShotOut {
     let mut vy = neg(speed) * rad.sin();
     // freeFallAccel: wind scaled by mass, gravity × weapon × sky.
     let wf = wind_factor(w.mass);
-    let sky_mult = if s.sky == 1 { -0.90 } else if s.sky == 2 { 1.55 } else { 1.0 };
+    let sky_mult = if s.sky == 1 { -0.675 } else if s.sky == 2 { 1.55 } else { 1.0 };
     let wind = fmin(fmax(s.wind, -90.0), 90.0);
     let wind_y = fmin(fmax(s.wind_y, -60.0), 60.0);
     let ax0 = wind * wf;
@@ -618,14 +628,14 @@ pub fn pick_global(rng: &mut Rng, tornado_cd: i64, last_global: u8) -> u8 {
 }
 
 /// A fresh effect of this kind: 2 or 3 full rounds (4 or 6 turns); a tornado/dragon/lightning storm remembers its RNG state as seed.
-pub fn make_effect(kind: u8, rng: &mut Rng, w: &mut Weather) {
+pub fn make_effect(kind: u8, rng: &mut Rng, w: &mut Weather, map: &MapCfg) {
     let turns = rng.int(2.0, 3.0) * 2.0;
     w.effect = kind;
     w.turns = if turns >= 6.0 { 6 } else { 4 };
     w.seed = 0;
     if kind == 1 { w.seed = rng.state; let _v = make_vortex(rng); }
     else if kind == 2 { w.seed = rng.state; let _d = make_dragon(rng); }
-    else if kind == 6 { w.seed = rng.state; let _b = make_lightning_bubbles(rng); }
+    else if kind == 6 { w.seed = rng.state; let _b = make_lightning_bubbles(rng, map); }
 }
 
 /// cooldownAfterEnd: a tornado waits 2 rounds; the ended effect is remembered so it never comes straight back.
@@ -640,7 +650,7 @@ pub fn end_effect(w: &mut Weather, kind: u8) {
 }
 
 /// advanceWeather after one completed turn: count down, end, and at a round boundary (every 2 turns) start a new one.
-pub fn advance_weather(w: &mut Weather, completed_turn: i64, rng: &mut Rng) {
+pub fn advance_weather(w: &mut Weather, completed_turn: i64, rng: &mut Rng, map: &MapCfg) {
     w.tornado_cd = if w.tornado_cd > 1 { w.tornado_cd - 1 } else { 0 };
     w.sky_cd = if w.sky_cd > 1 { w.sky_cd - 1 } else { 0 };
     if w.effect != 0 {
@@ -650,7 +660,7 @@ pub fn advance_weather(w: &mut Weather, completed_turn: i64, rng: &mut Rng) {
     let boundary = completed_turn % 2 == 0;
     if boundary && w.effect == 0 && w.sky_cd == 0 {
         let k = pick_global(rng, w.tornado_cd, w.last_global);
-        make_effect(k, rng, w);
+        make_effect(k, rng, w, map);
     }
 }
 
@@ -1089,13 +1099,13 @@ pub fn transitions(prev_effect: u8, next_effect: u8, prev_mist: &Mist, next_mist
     (exits, arrivals)
 }
 
-pub fn hazards(w: &Weather) -> (Option<Vortex>, Option<Dragon>, u8, Vec<Bubble>) {
+pub fn hazards(w: &Weather, map: &MapCfg) -> (Option<Vortex>, Option<Dragon>, u8, Vec<Bubble>) {
     if w.effect == 1 { let mut r = Rng { state: w.seed }; (Some(make_vortex(&mut r)), None, 0, Vec::new()) }
     else if w.effect == 2 { let mut r = Rng { state: w.seed }; (None, Some(make_dragon(&mut r)), 0, Vec::new()) }
     else if w.effect == 3 { (None, None, 1, Vec::new()) }
     else if w.effect == 4 { (None, None, 2, Vec::new()) }
     else if w.effect == 5 { (None, None, 3, Vec::new()) }
-    else if w.effect == 6 { let mut r = Rng { state: w.seed }; (None, None, 4, make_lightning_bubbles(&mut r)) }
+    else if w.effect == 6 { let mut r = Rng { state: w.seed }; (None, None, 4, make_lightning_bubbles(&mut r, map)) }
     else { (None, None, 0, Vec::new()) }
 }
 
@@ -1140,11 +1150,12 @@ pub fn call(input: Input) -> (answer: Option<Answer>)
         let mut rng = Rng { state: seed };
         let match_id = uuid(&mut rng);
         let map_seed = to_u32_bits(rng.int(0.0, 4294967295.0));
+        let start_map = map_from_seed(map_seed);
         let mut ow = Weather { effect: 0, turns: 0, seed: 0, tornado_cd: 0, sky_cd: 0, last_sky: 0, last_global: 0 };
         if effects_on {
             let _opening = rng.next();             // OPENING_EFFECT_CHANCE = 1: always an opening effect (draw kept)
             let k = pick_global(&mut rng, 0, 0);
-            make_effect(k, &mut rng, &mut ow);
+            make_effect(k, &mut rng, &mut ow, &start_map);
         }
         let start = Turn { team: 0, kind: 0, id: String::new(), cursor_a: -1, cursor_b: -1, skip_a: 0, skip_b: 0 };
         let t = match next_turn(&all, ai, false, 0, &start, &mut rng) { Some(t) => t, None => { return None; } };
@@ -1176,7 +1187,8 @@ pub fn call(input: Input) -> (answer: Option<Answer>)
         let mut mist = Mist { a_left: 0, a_used: 0, b_left: 0, b_used: 0 };
         let prev_effect = w.effect;
         if effects_on {
-            advance_weather(&mut w, input.turn_no, &mut rng);
+            let adv_map = map_from_seed(input.map_seed as u32);
+            advance_weather(&mut w, input.turn_no, &mut rng, &adv_map);
             let boundary = input.turn_no % 2 == 0;
             let (al, au) = mist_for(mist0.a_left, mist0.a_used, input.hp_a, input.hp_b, max_hp, boundary, &mut rng);
             let (bl, bu) = mist_for(mist0.b_left, mist0.b_used, input.hp_b, input.hp_a, max_hp, boundary, &mut rng);
@@ -1203,7 +1215,7 @@ pub fn call(input: Input) -> (answer: Option<Answer>)
     // ── SHOT (a human SHOOT or the AI's alarm): reducer resolveShot ──
     let map = map_from_seed(input.map_seed as u32);
     let clock: i64 = if input.now >= input.started_at { input.now - input.started_at } else { 0 };
-    let (vortex, dragon, sky, bubbles) = hazards(&w);
+    let (vortex, dragon, sky, bubbles) = hazards(&w, &map);
     let base = ShotIn { team: turn_team, weapon: 0, angle: 0.0, power: 0.0, wind: (input.wind_x as f64) / 1000.0, wind_y: (input.wind_y as f64) / 1000.0,
         vortex, dragon, sky, bubbles, clock_ms: clock as f64, bar_a: input.barricade_a, bar_b: input.barricade_b };
     let is_ai = match input.kind { Input_kind::AskAiShot => true, _ => false };
@@ -1278,7 +1290,7 @@ pub fn call(input: Input) -> (answer: Option<Answer>)
         next = match next_turn(&all, ai, true, turn_team, &tb, &mut rng) { Some(t) => t, None => { return None; } };
         let prev_effect = w.effect;
         if effects_on {
-            advance_weather(&mut w, input.turn_no, &mut rng);
+            advance_weather(&mut w, input.turn_no, &mut rng, &map);
             let boundary = input.turn_no % 2 == 0;
             let (al, au) = mist_for(mist.a_left, mist.a_used, hp_a, hp_b, max_hp, boundary, &mut rng);
             let (bl, bu) = mist_for(mist.b_left, mist.b_used, hp_b, hp_a, max_hp, boundary, &mut rng);

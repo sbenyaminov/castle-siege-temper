@@ -39,7 +39,7 @@ import { STORM_DRAG, WEAPONS, damageFor, launchSpeed, moonshotMultiplier, type D
  * wide loops up the funnel (0.55–0.85 s) and slingshot FORWARD (toward the enemy) at 0°..+5° above the horizon with a
  * 1.2–1.3× speed boost; a supercharged shot deals TORNADO_DAMAGE_MULTIPLIER× damage (see planSwirl); the patrolling River Dragon (dragonPatrolAt, driven by ShotInput.dragonClockMs) stops every shot except
  * Summon Dragon (miss "dragon_block").
- * Sky weather: Blood Moon -0.90× upward anti-gravity, Dark Moon 1.55× gravity; Heavy Storm adds air drag (heavy on arrows, minimal on boulders); Lightning Storm spawns 4–6 sky lightning bubbles (1.10× speed & stackable 2× damage).
+ * Sky weather: Blood Moon -0.675× upward anti-gravity, Dark Moon 1.55× gravity; Heavy Storm adds air drag (heavy on arrows, minimal on boulders); Lightning Storm spawns 4–6 sky lightning bubbles (1.10× speed & stackable 2× damage).
  *
  * Aim is locked to the FORWARD hemisphere: angle is clamped to [-90, +90] and horizontal velocity is
  * direction × speed × cos(angle) with cos ≥ 0, so a shot never flies backwards behind its own castle.
@@ -274,7 +274,7 @@ function initialBody(input: ShotInput): Body {
 
 /**
  * Constant accelerations of a free-flying projectile (px/s², y down). Newtonian free fall: gravity is a constant
- * pull g = GRAVITY × weapon.gravityScale × sky multiplier (Blood Moon -0.90× anti-gravity, Dark Moon 1.55×), and wind a
+ * pull g = GRAVITY × weapon.gravityScale × sky multiplier (Blood Moon -0.675× anti-gravity, Dark Moon 1.55×), and wind a
  * constant horizontal push scaled by the weapon's mass. Heavy Storm adds velocity-proportional drag on top (see step).
  */
 export function freeFallAccel(input: Pick<ShotInput, "weapon" | "wind" | "windY" | "skyWeather">): { readonly ax: number; readonly ay: number } {

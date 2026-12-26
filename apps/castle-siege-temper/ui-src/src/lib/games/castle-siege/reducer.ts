@@ -266,7 +266,7 @@ const weatherFields = (w: Required<WeatherSlots>): WeatherFields => ({
 /** Weather slots (+ anti-streak cooldowns) + Arcane Mist after one completed turn (shot or timeout). */
 function advanceAfterTurn(s: RoomState, completedTurn: number, rng: Rng): WeatherFields & { arcaneMist: RoomState["arcaneMist"] } {
   const weather = s.matchConfig.effectsEnabled
-    ? weatherFields(advanceWeather({ worldEvent: s.worldEvent, skyWeather: s.skyWeather, cooldown: s.weatherCooldown }, completedTurn, rng))
+    ? weatherFields(advanceWeather({ worldEvent: s.worldEvent, skyWeather: s.skyWeather, cooldown: s.weatherCooldown }, completedTurn, rng, s.map))
     : { worldEvent: NO_WORLD_EVENT, skyWeather: NO_SKY_WEATHER, weatherCooldown: NO_WEATHER_COOLDOWN };
   if (!s.matchConfig.effectsEnabled) return { ...weather, arcaneMist: NO_ARCANE_MIST };
   const arcaneMist = advanceArcaneMist(s.arcaneMist, { A: s.castles.A.hp, B: s.castles.B.hp }, completedTurn, rng, {
@@ -501,7 +501,7 @@ function applyCommand(s: RoomState, player: RoomPlayer, cmd: CommandWithId, now:
         turn: null,
         teamCursor: { A: -1, B: -1 },
         skipTurns: { A: 0, B: 0 },
-        ...weatherFields(s.matchConfig.effectsEnabled ? initialWeather(rng) : { worldEvent: NO_WORLD_EVENT, skyWeather: NO_SKY_WEATHER, cooldown: NO_WEATHER_COOLDOWN }),
+        ...weatherFields(s.matchConfig.effectsEnabled ? initialWeather(rng, map) : { worldEvent: NO_WORLD_EVENT, skyWeather: NO_SKY_WEATHER, cooldown: NO_WEATHER_COOLDOWN }),
         arcaneMist: NO_ARCANE_MIST,
         barricadeIntact: { A: true, B: true },
         matchId,

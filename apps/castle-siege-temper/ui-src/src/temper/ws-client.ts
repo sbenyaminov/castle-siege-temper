@@ -125,10 +125,11 @@ export function toRoomState(roomId: string, version: number, f: Fields): RoomSta
     effect === "Tornado" && turnsLeft > 0 ? { kind: "tornado", turnsLeft, vortex: makeVortex(new Rng(seed)) }
     : effect === "RiverDragon" && turnsLeft > 0 ? { kind: "dragon", turnsLeft, dragon: makeDragonBlocker(new Rng(seed)) }
     : { kind: "none" };
+  const map = mapFromSeed(num(f.map_seed));
   const sky = SKY[effect];
   const skyWeather: RoomState["skyWeather"] =
     effect === "LightningStorm" && turnsLeft > 0
-      ? { kind: "lightning_storm", turnsLeft, bubbles: makeLightningBubbles(new Rng(seed)) }
+      ? { kind: "lightning_storm", turnsLeft, bubbles: makeLightningBubbles(new Rng(seed), map) }
       : sky && sky !== "lightning_storm" && turnsLeft > 0
         ? { kind: sky, turnsLeft }
         : { kind: "clear" };
@@ -138,7 +139,7 @@ export function toRoomState(roomId: string, version: number, f: Fields): RoomSta
   const turnNo = num(f.turn_no);
   const offline = opt(f.offline_since);
   return {
-    roomId, gameSlug: "castle-siege", version, phase, ownerId: str(opt(f.owner) ?? ""), map: mapFromSeed(num(f.map_seed)), players,
+    roomId, gameSlug: "castle-siege", version, phase, ownerId: str(opt(f.owner) ?? ""), map, players,
     castles: { A: castle("A", num(f.hp_a)), B: castle("B", num(f.hp_b)) },
     turn: phase === "playing" && turnNo >= 1 ? { number: turnNo, team: team(f.turn_team), shooterId: shooter(f.shooter), startedAt: num(f.turn_starts_at), endsAt: num(f.turn_ends_at), wind: num(f.wind_x) / 1000, windY: num(f.wind_y) / 1000 } : null,
     teamCursor: { A: num(f.cursor_a), B: num(f.cursor_b) }, skipTurns: { A: Math.max(0, num(f.skip_a)), B: Math.max(0, num(f.skip_b)) },
