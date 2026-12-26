@@ -400,8 +400,8 @@ export function CastleSiegeRoom({ roomId }: { roomId: string }) {
       }
       setFinaleDone(false);
       const unsub = onVictoryFinaleReady(() => setFinaleDone(true));
-      // Safety fallback in case the canvas tab is throttled/backgrounded.
-      const fallbackMs = lastHitPart === "core" ? 6800 : 5800;
+      // Safety fallback in case the canvas tab is throttled/backgrounded (2.0s KO delay + 5.05s Dragon finale + margin).
+      const fallbackMs = 8400;
       const timer = window.setTimeout(() => setFinaleDone(true), fallbackMs);
       return () => {
         unsub();

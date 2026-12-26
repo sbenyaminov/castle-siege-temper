@@ -43,15 +43,18 @@ export const SOUND_EVENTS = [
   "timer_tick_hi",
   "lightning_strike",
   "core_ko",
+  "earthquake_rumble",
+  "dragon_wind_rush",
   "dragon_swoop_roar",
   "dragon_charge",
   "dragon_firebreath",
+  "tower_crack",
   "castle_explode",
 ] as const;
 export type SoundEvent = (typeof SOUND_EVENTS)[number];
 
 /** Events produced only by synthesis (no sample files). */
-export const SYNTH_EVENTS = ["victory_fanfare", "catapult_heavy", "dragon_hit", "blood_moon", "weather_shift", "vortex_eject", "dark_moon", "effect_out", "mist_in", "wind_gust", "timer_tick", "timer_tick_hi", "lightning_strike", "core_ko", "dragon_swoop_roar", "dragon_charge", "dragon_firebreath", "castle_explode"] as const;
+export const SYNTH_EVENTS = ["victory_fanfare", "catapult_heavy", "dragon_hit", "blood_moon", "weather_shift", "vortex_eject", "dark_moon", "effect_out", "mist_in", "wind_gust", "timer_tick", "timer_tick_hi", "lightning_strike", "core_ko", "earthquake_rumble", "dragon_wind_rush", "dragon_swoop_roar", "dragon_charge", "dragon_firebreath", "tower_crack", "castle_explode"] as const;
 type SynthEvent = (typeof SYNTH_EVENTS)[number];
 export type SampledEvent = Exclude<SoundEvent, SynthEvent>;
 
@@ -280,9 +283,12 @@ export class GameAudio {
     if (event === "vortex_eject") return this.vortexEject(ctx, volume);
     if (event === "lightning_strike") return this.lightningStrike(ctx, volume);
     if (event === "core_ko") return this.coreKo(ctx, volume);
+    if (event === "earthquake_rumble") return this.earthquakeRumble(ctx, volume);
+    if (event === "dragon_wind_rush") return this.dragonWindRush(ctx, volume);
     if (event === "dragon_swoop_roar") return this.dragonSwoopRoar(ctx, volume);
     if (event === "dragon_charge") return this.dragonCharge(ctx, volume);
     if (event === "dragon_firebreath") return this.dragonFirebreath(ctx, volume);
+    if (event === "tower_crack") return this.towerCrack(ctx, volume);
     if (event === "castle_explode") return this.castleExplode(ctx, volume);
     const files = SOUND_FILES[event];
     const level = (EVENT_LEVEL[event] ?? SAMPLE_LEVEL) * volume;
@@ -654,6 +660,29 @@ export class GameAudio {
     return boom || gongA || gongB || gongC || crack;
   }
 
+  /** Deep seismic earthquake rumble shaking the entire map right before the Victory Dragon charges in. */
+  private earthquakeRumble(ctx: AudioContextLike, volume: number): boolean {
+    const subA = this.tone(ctx, "sine", 52, 28, 1.45, 0.78 * volume, 0);
+    const subB = this.tone(ctx, "sawtooth", 64, 34, 1.35, 0.34 * volume, 0.04);
+    const quake = this.noiseBurst(ctx, 1.45, 0.82 * volume, "lowpass", 340, 110, 0.8, 0);
+    const grind = this.noiseBurst(ctx, 1.2, 0.44 * volume, "bandpass", 520, 180, 1.2, 0.14);
+    this.noiseBurst(ctx, 0.22, 0.38 * volume, "bandpass", 1100, 380, 1.3, 0.36);
+    this.noiseBurst(ctx, 0.25, 0.42 * volume, "bandpass", 980, 320, 1.3, 0.78);
+    return subA || subB || quake || grind;
+  }
+
+  /** Howling supersonic wind-shear + rhythmic heavy dragon wingbeats during the rapid mid-valley charge. */
+  private dragonWindRush(ctx: AudioContextLike, volume: number): boolean {
+    const gale = this.noiseBurst(ctx, 1.75, 0.64 * volume, "bandpass", 240, 1650, 0.9, 0);
+    const whistle = this.noiseBurst(ctx, 1.65, 0.36 * volume, "bandpass", 900, 2400, 1.8, 0.08);
+    const flap1 = this.noiseBurst(ctx, 0.24, 0.56 * volume, "lowpass", 720, 180, 0.9, 0.05);
+    const flap2 = this.noiseBurst(ctx, 0.24, 0.6 * volume, "lowpass", 780, 190, 0.9, 0.42);
+    const flap3 = this.noiseBurst(ctx, 0.26, 0.64 * volume, "lowpass", 840, 200, 0.9, 0.82);
+    const flap4 = this.noiseBurst(ctx, 0.28, 0.68 * volume, "lowpass", 920, 210, 0.9, 1.24);
+    const sub = this.tone(ctx, "sine", 74, 48, 1.65, 0.38 * volume, 0);
+    return gale || whistle || flap1 || flap2 || flap3 || flap4 || sub;
+  }
+
   /** Victory Dragon swoop-in roar: fierce descending sawtooth growl + wind-shear rush. */
   private dragonSwoopRoar(ctx: AudioContextLike, volume: number): boolean {
     const whoosh = this.noiseBurst(ctx, 0.72, 0.52 * volume, "bandpass", 280, 1400, 0.9, 0);
@@ -663,18 +692,18 @@ export class GameAudio {
     return whoosh || roarA || roarB || sub;
   }
 
-  /** 2-second escalating dragon firebreath charge-up: rising sub tremor + molten plasma harmonic swell. */
+  /** 2-second escalating dragon firebreath charge-up: deep furnace rumble + rising plasma whine + fire crackles. */
   private dragonCharge(ctx: AudioContextLike, volume: number): boolean {
     if (!this.bus) return false;
     let ok = false;
     try {
       const t0 = ctx.currentTime + 0.02;
-      const dur = 1.95;
+      const dur = 1.96;
       const voices: readonly [string, number, number, number][] = [
-        ["sine", 46, 138, 0.42],
-        ["sawtooth", 92, 340, 0.16],
-        ["triangle", 184, 720, 0.12],
-        ["sine", 368, 1240, 0.07],
+        ["sine", 48, 162, 0.56],
+        ["sawtooth", 96, 390, 0.24],
+        ["triangle", 192, 820, 0.17],
+        ["sine", 384, 1440, 0.1],
       ];
       for (const [type, f0, f1, vol] of voices) {
         const o = ctx.createOscillator();
@@ -683,8 +712,8 @@ export class GameAudio {
         o.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
         const g = ctx.createGain();
         g.gain.setValueAtTime(0.0001, t0);
-        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * 0.25 * volume), t0 + 0.45);
-        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * volume), t0 + dur - 0.08);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * 0.35 * volume), t0 + 0.42);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * volume), t0 + dur - 0.06);
         g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur + 0.05);
         o.connect(g);
         g.connect(this.bus);
@@ -695,30 +724,50 @@ export class GameAudio {
     } catch {
       /* ignore */
     }
-    this.noiseBurst(ctx, 1.85, 0.24 * volume, "bandpass", 260, 2200, 1.2, 0.05);
-    return ok;
+    const roar = this.noiseBurst(ctx, 1.9, 0.42 * volume, "bandpass", 220, 2600, 1.0, 0.03);
+    const sizzle = this.noiseBurst(ctx, 1.55, 0.24 * volume, "highpass", 1400, 2800, 0.9, 0.35);
+    this.noiseBurst(ctx, 0.16, 0.32 * volume, "bandpass", 900, 2200, 1.4, 0.65);
+    this.noiseBurst(ctx, 0.18, 0.38 * volume, "bandpass", 1100, 2600, 1.3, 1.18);
+    this.noiseBurst(ctx, 0.2, 0.46 * volume, "bandpass", 1300, 3000, 1.2, 1.62);
+    return ok || roar || sizzle;
   }
 
-  /** 1.5-second roaring dragon firebreath inferno jet + hail-of-fire crackles. */
+  /** 1.5-second roaring dragon demolition firebreath inferno jet + hail-of-fire impacts. */
   private dragonFirebreath(ctx: AudioContextLike, volume: number): boolean {
-    const jet = this.noiseBurst(ctx, 1.48, 0.72 * volume, "bandpass", 1400, 360, 0.75, 0);
-    const sizzle = this.noiseBurst(ctx, 1.35, 0.45 * volume, "highpass", 1800, 900, 0.8, 0.04);
-    const furnace = this.tone(ctx, "sawtooth", 96, 52, 1.42, 0.34 * volume, 0);
-    const sub = this.tone(ctx, "sine", 78, 36, 1.45, 0.55 * volume, 0);
-    this.noiseBurst(ctx, 0.28, 0.42 * volume, "lowpass", 900, 220, 0.9, 0.35);
-    this.noiseBurst(ctx, 0.28, 0.45 * volume, "lowpass", 950, 240, 0.9, 0.78);
-    this.noiseBurst(ctx, 0.3, 0.48 * volume, "lowpass", 1050, 220, 0.9, 1.15);
-    return jet || sizzle || furnace || sub;
+    const jet = this.noiseBurst(ctx, 1.5, 0.85 * volume, "bandpass", 1600, 320, 0.7, 0);
+    const body = this.noiseBurst(ctx, 1.48, 0.65 * volume, "lowpass", 920, 210, 0.75, 0);
+    const sizzle = this.noiseBurst(ctx, 1.4, 0.52 * volume, "highpass", 2100, 950, 0.8, 0.03);
+    const furnace = this.tone(ctx, "sawtooth", 108, 48, 1.45, 0.42 * volume, 0);
+    const sub = this.tone(ctx, "sine", 86, 34, 1.48, 0.68 * volume, 0);
+    this.noiseBurst(ctx, 0.26, 0.52 * volume, "lowpass", 1050, 220, 0.85, 0.28);
+    this.noiseBurst(ctx, 0.28, 0.56 * volume, "lowpass", 1100, 240, 0.85, 0.66);
+    this.noiseBurst(ctx, 0.3, 0.6 * volume, "lowpass", 1150, 220, 0.85, 1.05);
+    return jet || body || sizzle || furnace || sub;
   }
 
-  /** Massive castle explosion & stone collapse boom. */
+  /** Sharp stone tower cracking & splitting masonry fissures right before collapse. */
+  private towerCrack(ctx: AudioContextLike, volume: number): boolean {
+    const snap1 = this.noiseBurst(ctx, 0.09, 0.88 * volume, "highpass", 2500, 850, 1.0, 0);
+    const split1 = this.noiseBurst(ctx, 0.24, 0.68 * volume, "bandpass", 1850, 420, 1.3, 0.02);
+    const snap2 = this.noiseBurst(ctx, 0.1, 0.82 * volume, "highpass", 2200, 750, 1.1, 0.19);
+    const split2 = this.noiseBurst(ctx, 0.26, 0.66 * volume, "bandpass", 1600, 340, 1.25, 0.22);
+    const snap3 = this.noiseBurst(ctx, 0.11, 0.9 * volume, "highpass", 2600, 820, 1.0, 0.39);
+    const grind = this.tone(ctx, "sawtooth", 122, 42, 0.58, 0.34 * volume, 0.04);
+    const groan = this.tone(ctx, "sine", 92, 30, 0.62, 0.56 * volume, 0.02);
+    const rubble = this.noiseBurst(ctx, 0.45, 0.52 * volume, "bandpass", 780, 190, 1.1, 0.28);
+    return snap1 || split1 || snap2 || split2 || snap3 || grind || groan || rubble;
+  }
+
+  /** Massive castle demolition explosion, stone shatter snaps & rubble collapse boom. */
   private castleExplode(ctx: AudioContextLike, volume: number): boolean {
-    const sub = this.tone(ctx, "sine", 140, 26, 0.95, 0.88 * volume, 0);
-    const punch = this.tone(ctx, "triangle", 95, 28, 0.65, 0.48 * volume, 0);
-    const blast = this.noiseBurst(ctx, 0.85, 0.82 * volume, "lowpass", 1800, 140, 0.7, 0);
-    const crumble1 = this.noiseBurst(ctx, 0.55, 0.5 * volume, "bandpass", 720, 190, 1.1, 0.14);
-    const crumble2 = this.noiseBurst(ctx, 0.48, 0.38 * volume, "bandpass", 540, 140, 1.3, 0.36);
-    return sub || punch || blast || crumble1 || crumble2;
+    const snap = this.noiseBurst(ctx, 0.1, 0.86 * volume, "highpass", 2400, 700, 0.9, 0);
+    const crack = this.noiseBurst(ctx, 0.24, 0.72 * volume, "bandpass", 1750, 360, 1.2, 0.06);
+    const sub = this.tone(ctx, "sine", 148, 24, 1.05, 0.92 * volume, 0);
+    const punch = this.tone(ctx, "triangle", 102, 26, 0.7, 0.54 * volume, 0);
+    const blast = this.noiseBurst(ctx, 0.92, 0.88 * volume, "lowpass", 2000, 130, 0.7, 0);
+    const crumble1 = this.noiseBurst(ctx, 0.6, 0.58 * volume, "bandpass", 760, 180, 1.1, 0.14);
+    const crumble2 = this.noiseBurst(ctx, 0.52, 0.46 * volume, "bandpass", 560, 130, 1.3, 0.38);
+    return snap || crack || sub || punch || blast || crumble1 || crumble2;
   }
 
   /** Low roar punch when a shot hits the middle dragon. */

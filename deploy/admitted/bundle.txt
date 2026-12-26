@@ -1,4 +1,4 @@
-76387 modules/castle_engine.rs
+76440 modules/castle_engine.rs
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 // castle_engine: the pure Rust function GameRoom asks for every random or physical outcome of Castle Siege.
 //
@@ -129,10 +129,10 @@ pub struct MapCfg { pub seed: u32, pub a: SideCfg, pub b: SideCfg }
 pub fn map_from_seed(seed: u32) -> MapCfg {
     let mut rng = Rng { state: seed };
     let a_p = 370.0 + rng.int(-100.0, 100.0);
-    let a_i = 220.0 + rng.int(-70.0, 70.0);
+    let a_i = 138.0 + rng.int(-38.0, 38.0);
     let a_r = rng.int(-80.0, 80.0);
     let b_p = 370.0 + rng.int(-100.0, 100.0);
-    let b_i = 220.0 + rng.int(-70.0, 70.0);
+    let b_i = 138.0 + rng.int(-38.0, 38.0);
     let b_r = rng.int(-80.0, 80.0);
     MapCfg { seed, a: SideCfg { plateau_y: a_p, inset: a_i, ridge: a_r }, b: SideCfg { plateau_y: b_p, inset: b_i, ridge: b_r } }
 }
@@ -337,7 +337,9 @@ pub fn lightning_mult(hits: u8) -> f64 {
 }
 
 pub fn moonshot_mult(air_sec: f64) -> f64 {
-    if air_sec <= 1.5 { 1.0 } else { fmin(2.5, 1.0 + (air_sec - 1.5) * 0.25) }
+    if air_sec <= 1.5 { return 1.0; }
+    let raw = fmin(2.5, 1.0 + (air_sec - 1.5) * 0.25);
+    if raw >= 1.5 { raw } else { 1.0 }
 }
 
 /// Zone damage: base × (proc 1.25) × (tornado 2) × (2^lightning_hits) × moonshot_mult(air_sec) × (tower 0.60 | roof 1.0 | core 2.0), rounded. part: 1 tower 2 roof 3 core.
@@ -2681,7 +2683,7 @@ module castle_siege {
   // It holds physics (fixed-point ballistics), bot (the AI's aim), weather (seeded effect dice) and turns (next-shooter
   // rotation). source_hash pins the exact source admission proved and compiled.
   pure val modules: List[ModuleDecl] = [
-    { name: "castle_engine", source_hash: "cc4021182df43788d150e330df612c1b501419b5dd843f1abf5e781d6d30a0a3", form: PureModule, input: "EngineIn", answer: "EngineOut", constraints: [] },
+    { name: "castle_engine", source_hash: "86c8ff0094251d0cde9ea98e6de91af140fc4a5710c87643e7dcedd784dff0e7", form: PureModule, input: "EngineIn", answer: "EngineOut", constraints: [] },
   ]
   pure val roles: List[str] = ["owner"]
   pure val statements: List[Statement] = [

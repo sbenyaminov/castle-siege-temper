@@ -120,14 +120,16 @@ export function procFor(weaponId: WeaponId, rolled: boolean): DamageProc {
   return weaponId === "arcane_fireball" ? "burn" : "crit";
 }
 
-/** Moonshot linear prorated airtime bonus: 1.0× up to 1.5s free-flight, +0.25×/s above 1.5s, capped at 2.5×. */
+/** Moonshot airtime bonus: +0.25×/s above 1.5s free-flight, ONLY active once >= 1.50× (3.5s+ air time), capped at 2.5×. Below 1.50× counts as a regular 1.0× hit. */
 export const MOONSHOT_THRESHOLD_SEC = 1.5;
 export const MOONSHOT_RATE_PER_SEC = 0.25;
+export const MOONSHOT_MIN_MULT = 1.5;
 export const MOONSHOT_MAX_MULT = 2.5;
 
 export function moonshotMultiplier(airSec: number): number {
   if (airSec <= MOONSHOT_THRESHOLD_SEC) return 1;
-  return Math.min(MOONSHOT_MAX_MULT, 1 + (airSec - MOONSHOT_THRESHOLD_SEC) * MOONSHOT_RATE_PER_SEC);
+  const raw = Math.min(MOONSHOT_MAX_MULT, 1 + (airSec - MOONSHOT_THRESHOLD_SEC) * MOONSHOT_RATE_PER_SEC);
+  return raw >= MOONSHOT_MIN_MULT ? raw : 1;
 }
 
 export type DamageOptions = {

@@ -128,10 +128,10 @@ pub struct MapCfg { pub seed: u32, pub a: SideCfg, pub b: SideCfg }
 pub fn map_from_seed(seed: u32) -> MapCfg {
     let mut rng = Rng { state: seed };
     let a_p = 370.0 + rng.int(-100.0, 100.0);
-    let a_i = 220.0 + rng.int(-70.0, 70.0);
+    let a_i = 138.0 + rng.int(-38.0, 38.0);
     let a_r = rng.int(-80.0, 80.0);
     let b_p = 370.0 + rng.int(-100.0, 100.0);
-    let b_i = 220.0 + rng.int(-70.0, 70.0);
+    let b_i = 138.0 + rng.int(-38.0, 38.0);
     let b_r = rng.int(-80.0, 80.0);
     MapCfg { seed, a: SideCfg { plateau_y: a_p, inset: a_i, ridge: a_r }, b: SideCfg { plateau_y: b_p, inset: b_i, ridge: b_r } }
 }
@@ -336,7 +336,9 @@ pub fn lightning_mult(hits: u8) -> f64 {
 }
 
 pub fn moonshot_mult(air_sec: f64) -> f64 {
-    if air_sec <= 1.5 { 1.0 } else { fmin(2.5, 1.0 + (air_sec - 1.5) * 0.25) }
+    if air_sec <= 1.5 { return 1.0; }
+    let raw = fmin(2.5, 1.0 + (air_sec - 1.5) * 0.25);
+    if raw >= 1.5 { raw } else { 1.0 }
 }
 
 /// Zone damage: base × (proc 1.25) × (tornado 2) × (2^lightning_hits) × moonshot_mult(air_sec) × (tower 0.60 | roof 1.0 | core 2.0), rounded. part: 1 tower 2 roof 3 core.

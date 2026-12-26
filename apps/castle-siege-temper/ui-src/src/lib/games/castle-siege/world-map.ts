@@ -63,9 +63,9 @@ export function isInRiver(p: Point): boolean {
 export const BASE_PLATEAU_Y = 370;
 /** Each team's hill elevation is rolled independently: BASE_PLATEAU_Y ± PLATEAU_VARIATION (smaller y = higher hill). */
 export const PLATEAU_VARIATION = 100;
-/** Distance of each keep's outer wall from its map edge (guarantees >=150px margin behind castles). */
-export const BASE_CASTLE_INSET = 220;
-export const SPACING_VARIATION = 70;
+/** Distance of each keep's outer wall from its map edge (guarantees >=100px margin behind castles, ~15% over classic). */
+export const BASE_CASTLE_INSET = 138;
+export const SPACING_VARIATION = 38;
 /** Seeded unevenness of each side's mid-valley ridge (px, added to the knoll height). */
 export const RIDGE_VARIATION = 80;
 
@@ -123,7 +123,7 @@ export function isValidMapConfig(c: WorldMapConfig): boolean {
  *  - core:  the lower center keep + portcullis courtyard between the towers (2.0× / INSTANT KO)
  */
 export type CastlePart = "tower" | "roof" | "core";
-export type DamageStage = "intact" | "cracked" | "burning" | "rubble";
+export type DamageStage = "intact" | "cracked" | "smoking" | "burning" | "rubble";
 
 export const CASTLE_MAX_HP = 300;
 export const PART_MULTIPLIER: Readonly<Record<CastlePart, number>> = { tower: 0.60, roof: 1.0, core: 2.0 };
@@ -237,12 +237,13 @@ function castleFor(team: TeamId, side: SideConfig): CastleDef {
   };
 }
 
-/** Progressive damage art: intact > 65% HP, cracked 30–65%, burning 1–29%, rubble at 0. */
+/** Progressive damage art: intact > 75% HP, cracked 51–75%, smoking 26–50%, burning 1–25%, rubble at 0. */
 export function damageStage(hp: number, maxHp: number = CASTLE_MAX_HP): DamageStage {
   if (hp <= 0) return "rubble";
   const pct = (hp / maxHp) * 100;
-  if (pct > 65) return "intact";
-  if (pct >= 30) return "cracked";
+  if (pct > 75) return "intact";
+  if (pct > 50) return "cracked";
+  if (pct > 25) return "smoking";
   return "burning";
 }
 

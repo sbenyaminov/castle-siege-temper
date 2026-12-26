@@ -211,11 +211,15 @@ type VictoryFinale = {
   readonly stage0Dur: number;
   readonly preHp: number;
   t: number;
+  quakeSfx: boolean;
+  cameraCut: boolean;
   swoopSfx: boolean;
   chargeSfx: boolean;
   breathSfx: boolean;
+  crackSfx: boolean;
   exploded: boolean;
   notified: boolean;
+  zoom: number;
   meteorTimer: number;
   meteors: FinaleMeteor[];
   debris: FinaleDebris[];
@@ -422,7 +426,7 @@ function notifyVictoryFinaleReady(): void {
   for (const cb of victoryFinaleListeners) cb();
 }
 
-const CAM_OVERPAN = 160;
+const CAM_OVERPAN = 30;
 
 export function createArenaRenderer(
   canvas: HTMLCanvasElement,
@@ -551,12 +555,12 @@ export function createArenaRenderer(
     const maxCam = Math.max(minCam, WORLD_WIDTH + CAM_OVERPAN - viewWidth());
     return Math.min(Math.max(c, minCam), maxCam);
   };
-  /** Frame active shooter with ~32% screen width behind their castle for comfortable slingshot pull-back. */
+  /** Frame active shooter with ~13% screen width behind their castle (10–15% more thumb room than edge-clamped classic). */
   const shooterCam = (team: TeamId): number => {
     const vw = viewWidth();
     const cs = g.world.castles[team];
-    if (team === "A") return clampCam(Math.max(cs.keep.x - vw * 0.32, cs.origin.x - vw * 0.56));
-    return clampCam(Math.min(cs.keep.x + KEEP_W - vw * 0.68, cs.origin.x - vw * 0.44));
+    if (team === "A") return clampCam(Math.max(cs.keep.x - vw * 0.13, cs.origin.x - vw * 0.45));
+    return clampCam(Math.min(cs.keep.x + KEEP_W - vw * 0.87, cs.origin.x - vw * 0.55));
   };
   /** Visual HP keeps the doomed castle standing under Dragon Firebreath until the Stage 4 explosion blows it apart. */
   const visualHp = (team: TeamId): number => {
@@ -832,39 +836,42 @@ export function createArenaRenderer(
       const procColor = shot.proc === "burn" ? "#FF5CC8" : "#FFD35A";
       const floatColor = lightningHits > 0 ? (lightningHits >= 2 ? "#FFE680" : "#7FF6FF") : charged ? "#7FF6FF" : proc ? procColor : shot.hitPart === "core" ? "#FFD35A" : shot.hitPart === "tower" ? "#D8E4EA" : "#FFFFFF";
       const baseFloatY = Math.max(70, towerRoofY(c) - TOWER_ROOF_H - 24);
-      if (isCoreKo) {
+      const isFatal = Boolean(fl.afterWinner);
+      if (isFatal) {
+        // Keep the game-ending blow completely clean: ONE huge KO callout, no damage/moonshot/crit clutter.
         g.floats.push({
           x: c.keep.x + KEEP_W / 2,
-          y: Math.max(66, baseFloatY - 14),
-          text: "👑 CENTER CORE KO!",
+          y: Math.max(66, baseFloatY - 12),
+          text: isCoreKo ? "👑 CENTER CORE KO!" : "💥 KO!",
           color: "#FFD85E",
           age: 0,
           big: true,
           huge: true,
-          dur: 2.6,
+          dur: 2.3,
         });
         g.coreKoFlash = 1.0;
         g.shake = Math.max(g.shake, 22);
         play("core_ko", 1.0);
-      }
-      g.floats.push({
-        x: c.keep.x + KEEP_W / 2,
-        y: isCoreKo ? baseFloatY + 24 : baseFloatY,
-        text: label,
-        color: floatColor,
-        age: isCoreKo ? -0.1 : 0,
-        big: lightningHits > 0 || charged || isCoreKo || proc,
-      });
-      if (fl.moonshotMult > 1.05) {
+      } else {
         g.floats.push({
           x: c.keep.x + KEEP_W / 2,
-          y: Math.max(46, baseFloatY - (isCoreKo ? 56 : 34)),
-          text: "🌙 MOONSHOT ×" + fl.moonshotMult.toFixed(2) + "!",
-          color: "#FFE98A",
-          age: -0.18,
-          big: true,
-          dur: 2.2,
+          y: baseFloatY,
+          text: label,
+          color: floatColor,
+          age: 0,
+          big: lightningHits > 0 || charged || proc,
         });
+        if (fl.moonshotMult >= 1.5) {
+          g.floats.push({
+            x: c.keep.x + KEEP_W / 2,
+            y: Math.max(46, baseFloatY - 34),
+            text: "🌙 MOONSHOT ×" + fl.moonshotMult.toFixed(2) + "!",
+            color: "#FFE98A",
+            age: -0.18,
+            big: true,
+            dur: 2.2,
+          });
+        }
       }
       if (lightningHits > 0) {
         g.bursts.push({ x: impact.x, y: impact.y, age: 0, life: 0.72, weapon: "lightningflash", big: true });
@@ -1005,7 +1012,7 @@ export function createArenaRenderer(
     }
   };
 
-  /** Begin the EPIC Victory Dragon firebreath + castle explosion game-over cinematic. */
+  /** Begin the EPIC Earthquake + Rapid Dragon Charge-Flight + Zoom Obliteration game-over cinematic (after a clean 2.0s KO beat). */
   const startVictoryFinale = (winner: TeamId, coreKo: boolean, preHpOverride?: number): void => {
     const loser = otherTeam(winner);
     const preHp = Math.max(1, preHpOverride ?? Math.max(g.hp[loser], Math.round(CASTLE_MAX_HP * 0.25)));
@@ -1013,14 +1020,18 @@ export function createArenaRenderer(
       winner,
       loser,
       coreKo,
-      stage0Dur: coreKo ? 0.95 : 0,
+      stage0Dur: 2.0,
       preHp,
       t: 0,
+      quakeSfx: false,
+      cameraCut: false,
       swoopSfx: false,
       chargeSfx: false,
       breathSfx: false,
+      crackSfx: false,
       exploded: false,
       notified: false,
+      zoom: 1.0,
       meteorTimer: 0,
       meteors: [],
       debris: [],
@@ -1032,35 +1043,46 @@ export function createArenaRenderer(
     g.panV = 0;
   };
 
-  /** Position & facing of the Victory Dragon at finale time `ft = fin.t - fin.stage0Dur`. */
+  /**
+   * Position & facing of the Victory Dragon at finale time `ft = fin.t - fin.stage0Dur`:
+   *  - ft in [0.00, 1.75): rapid high-speed charge from map center straight toward the doomed castle while charging fire!
+   *  - ft in [1.75, 2.05): apex hover lock-on above the castle as jaw plasma reaches supernova peak!
+   *  - ft in [2.05, 3.65): full demolition firebreath obliteration!
+   *  - ft >= 3.65: victory climb out over the exploding castle!
+   */
   const finaleDragonPose = (fin: VictoryFinale): { x: number; y: number; dir: 1 | -1; tilt: number; alpha: number } => {
     const cs = g.world.castles[fin.loser];
     const cx = cs.keep.x + KEEP_W / 2;
     const hoverDir: 1 | -1 = fin.winner === "A" ? 1 : -1;
-    const hoverX = cx - hoverDir * 58;
-    const hoverY = Math.max(82, towerRoofY(cs) - TOWER_ROOF_H - 74);
-    const startX = hoverX - hoverDir * 680;
-    const startY = -95;
+    const hoverX = cx - hoverDir * 72;
+    const hoverY = Math.max(78, towerRoofY(cs) - TOWER_ROOF_H - 76);
+    const startX = WORLD_WIDTH / 2 - hoverDir * 110;
+    const startY = 210;
     const ft = fin.t - fin.stage0Dur;
     if (ft < 0) return { x: startX, y: startY, dir: hoverDir, tilt: 0, alpha: 0 };
-    if (ft < 0.75) {
-      const k = easeOutCubic(ft / 0.75);
+    if (ft < 1.75) {
+      // Aggressive accelerating-then-locking flight from valley center to castle perch.
+      const u = ft / 1.75;
+      const k = 1 - Math.pow(1 - u, 2.2);
       const x = startX + (hoverX - startX) * k;
-      const y = startY + (hoverY - startY) * k + Math.sin(k * Math.PI) * 36;
-      return { x, y, dir: hoverDir, tilt: (1 - k) * 0.28 * hoverDir, alpha: Math.min(1, ft / 0.16) };
+      const arc = Math.sin(u * Math.PI) * 52;
+      const swoopBob = Math.sin(ft * 11) * 7 * (1 - u * 0.6);
+      const y = startY + (hoverY - startY) * k - arc + swoopBob;
+      const tilt = (0.14 + (1 - u) * 0.14) * hoverDir;
+      return { x, y, dir: hoverDir, tilt, alpha: Math.min(1, ft / 0.1) };
     }
-    if (ft < 4.25) {
-      const bob = Math.sin((ft - 0.75) * 5.2) * 5;
-      const pitch = ft >= 2.75 ? 0.24 * hoverDir : 0.12 * hoverDir;
-      return { x: hoverX + Math.sin((ft - 0.75) * 2.4) * 5, y: hoverY + bob, dir: hoverDir, tilt: pitch, alpha: 1 };
+    if (ft < 3.65) {
+      const bob = Math.sin((ft - 1.75) * 6.5) * 5;
+      const pitch = ft >= 2.05 ? 0.28 * hoverDir : 0.18 * hoverDir;
+      return { x: hoverX + Math.sin((ft - 1.75) * 3.1) * 6, y: hoverY + bob, dir: hoverDir, tilt: pitch, alpha: 1 };
     }
-    const k = Math.min(1, (ft - 4.25) / 1.8);
+    const k = Math.min(1, (ft - 3.65) / 1.85);
     const ek = k * k;
     return {
-      x: hoverX + hoverDir * ek * 820,
-      y: hoverY - ek * 460,
+      x: hoverX + hoverDir * ek * 880,
+      y: hoverY - ek * 480,
       dir: hoverDir,
-      tilt: -0.25 * hoverDir,
+      tilt: -0.28 * hoverDir,
       alpha: Math.max(0, 1 - Math.max(0, (k - 0.45) / 0.55)),
     };
   };
@@ -1074,31 +1096,32 @@ export function createArenaRenderer(
     g.fx[fin.loser].rubbleT = 0;
     g.prevRubble[fin.loser] = true;
     g.explosionFlash = 1.0;
-    g.shake = 26;
+    g.shake = 34;
     play("castle_explode", 1.0);
-    play("impact_crumble", 0.95);
-    // 3 massive shockwave rings across the center keep and both towers.
-    g.bursts.push({ x: cx, y: cs.keep.y + 18, age: 0, life: 0.95, weapon: "dragon_strike", big: true });
-    g.bursts.push({ x: cs.backTowerX + TOWER_W / 2, y: cs.battlement.y, age: 0, life: 0.85, weapon: "coreflash", big: true });
-    g.bursts.push({ x: cs.frontTowerX + TOWER_W / 2, y: cs.battlement.y, age: 0, life: 0.85, weapon: "catapult_boulder", big: true });
-    // 88 tumbling physics debris chunks (stone bricks, terracotta roof tiles, shattered wooden timbers) with ground bounce.
+    play("impact_crumble", 1.0);
+    // 4 massive overlapping shockwave rings across the center keep and both towers.
+    g.bursts.push({ x: cx, y: cs.keep.y + 18, age: 0, life: 1.05, weapon: "dragon_strike", big: true });
+    g.bursts.push({ x: cs.backTowerX + TOWER_W / 2, y: cs.battlement.y, age: 0, life: 0.92, weapon: "coreflash", big: true });
+    g.bursts.push({ x: cs.frontTowerX + TOWER_W / 2, y: cs.battlement.y, age: 0, life: 0.92, weapon: "catapult_boulder", big: true });
+    g.bursts.push({ x: cx, y: towerRoofY(cs) + 12, age: 0, life: 0.85, weapon: "lightningflash", big: true });
+    // 124 tumbling physics debris chunks blasting far across the valley with ground bounce!
     const stoneCols = ["#A6B8BC", "#8B9FA5", "#6F8289", "#BCCBD0"] as const;
     const roofCols = ["#C75A3A", "#AD4629", "#D96F4B"] as const;
     const woodCols = ["#A86E3D", "#85522A", "#C48850"] as const;
-    for (let i = 0; i < 88; i++) {
-      const kind: "stone" | "roof" | "timber" = i < 52 ? "stone" : i < 72 ? "roof" : "timber";
-      const px = x0 + 8 + Math.random() * (KEEP_W - 16);
+    for (let i = 0; i < 124; i++) {
+      const kind: "stone" | "roof" | "timber" = i < 72 ? "stone" : i < 100 ? "roof" : "timber";
+      const px = x0 + 6 + Math.random() * (KEEP_W - 12);
       const py =
         kind === "roof"
           ? topY + Math.random() * 44
-          : base - 16 - Math.random() * (TOWER_H + 20);
+          : base - 14 - Math.random() * (TOWER_H + 24);
       const rel = (px - cx) / (KEEP_W * 0.5);
-      const vx = rel * (160 + Math.random() * 240) + (Math.random() - 0.5) * 210;
-      const vy = -(260 + Math.random() * 380);
+      const vx = rel * (210 + Math.random() * 340) + (Math.random() - 0.5) * 290;
+      const vy = -(320 + Math.random() * 470);
       const palette = kind === "stone" ? stoneCols : kind === "roof" ? roofCols : woodCols;
       const color = palette[i % palette.length] ?? "#9EB1B6";
-      const w = kind === "timber" ? 14 + Math.random() * 14 : kind === "roof" ? 9 + Math.random() * 9 : 8 + Math.random() * 12;
-      const h = kind === "timber" ? 4 + Math.random() * 3 : kind === "roof" ? 6 + Math.random() * 5 : 6 + Math.random() * 10;
+      const w = kind === "timber" ? 15 + Math.random() * 16 : kind === "roof" ? 9 + Math.random() * 10 : 8 + Math.random() * 13;
+      const h = kind === "timber" ? 4 + Math.random() * 3.5 : kind === "roof" ? 6 + Math.random() * 5.5 : 6 + Math.random() * 11;
       fin.debris.push({
         x: px,
         y: py,
@@ -1107,26 +1130,26 @@ export function createArenaRenderer(
         w,
         h,
         rot: Math.random() * Math.PI * 2,
-        vr: (Math.random() - 0.5) * 16,
+        vr: (Math.random() - 0.5) * 18,
         color,
         kind,
         bounces: 0,
         life: 0,
-        maxLife: 4.5 + Math.random() * 2.5,
+        maxLife: 4.8 + Math.random() * 2.6,
       });
     }
-    // 48 blazing sparks/embers + 24 billowing dark smoke plumes.
-    for (let i = 0; i < 48; i++) {
-      const a = -Math.PI * (0.08 + Math.random() * 0.84);
-      const sp = 140 + Math.random() * 380;
+    // 64 blazing sparks/embers + 32 billowing dark smoke plumes.
+    for (let i = 0; i < 64; i++) {
+      const a = -Math.PI * (0.06 + Math.random() * 0.88);
+      const sp = 170 + Math.random() * 460;
       g.particles.push({
-        x: cx + (Math.random() - 0.5) * KEEP_W * 0.85,
-        y: base - 20 - Math.random() * 90,
+        x: cx + (Math.random() - 0.5) * KEEP_W * 0.9,
+        y: base - 18 - Math.random() * 110,
         vx: Math.cos(a) * sp,
-        vy: Math.sin(a) * sp - 60,
+        vy: Math.sin(a) * sp - 80,
         life: 0,
-        maxLife: 0.7 + Math.random() * 0.9,
-        size: 2.2 + Math.random() * 3.5,
+        maxLife: 0.75 + Math.random() * 1.0,
+        size: 2.4 + Math.random() * 3.8,
         color: i % 3 === 0 ? "#FFF2A6" : i % 3 === 1 ? "#FFB33B" : "#FF5826",
         kind: i % 2 === 0 ? "spark" : "ember",
         rot: 0,
@@ -1134,16 +1157,16 @@ export function createArenaRenderer(
         grav: 240,
       });
     }
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 32; i++) {
       g.particles.push({
         x: x0 + Math.random() * KEEP_W,
-        y: base - 10 - Math.random() * 80,
-        vx: (Math.random() - 0.5) * 90,
-        vy: -55 - Math.random() * 85,
+        y: base - 10 - Math.random() * 95,
+        vx: (Math.random() - 0.5) * 120,
+        vy: -65 - Math.random() * 105,
         life: 0,
-        maxLife: 1.8 + Math.random() * 1.4,
-        size: 16 + Math.random() * 18,
-        color: i % 2 === 0 ? "rgba(48,40,38,0.68)" : "rgba(86,70,62,0.55)",
+        maxLife: 1.9 + Math.random() * 1.5,
+        size: 18 + Math.random() * 20,
+        color: i % 2 === 0 ? "rgba(44,36,34,0.72)" : "rgba(86,70,62,0.58)",
         kind: "smoke",
         rot: 0,
         vr: 0,
@@ -1160,57 +1183,113 @@ export function createArenaRenderer(
     const cs = g.world.castles[fin.loser];
     const cx = cs.keep.x + KEEP_W / 2;
 
-    if (ft >= 0) {
-      const pose = finaleDragonPose(fin);
-      const mouthX = pose.x + pose.dir * 66;
-      const mouthY = pose.y - 10;
+    // Silent mist cleanup only after the 0.45s smooth billow-out animation has reached 0 alpha.
+    if (fin.t >= 0.5 && (g.mistShown.A || g.mistShown.B)) {
+      g.mistShown.A = false;
+      g.mistShown.B = false;
+    }
 
-      // Stage 1: Dragon swoops in with comet trail.
-      if (!fin.swoopSfx) {
-        fin.swoopSfx = true;
-        play("dragon_swoop_roar", 1.0);
-      }
-      if (ft < 0.75) {
-        for (let k = 0; k < 3; k++) {
+    // Stage 0 (0..2.0s): clean KO hold, then seismic earthquake shake starting at 1.6s!
+    if (ft < 0) {
+      const targetZoom = 1.0 + Math.min(1, fin.t / 1.6) * 0.04;
+      fin.zoom += (targetZoom - fin.zoom) * Math.min(1, dt * 4);
+      if (fin.t >= 1.55) {
+        if (!fin.quakeSfx) {
+          fin.quakeSfx = true;
+          play("earthquake_rumble", 1.0);
+        }
+        const qk = Math.min(1, (fin.t - 1.55) / 0.45);
+        g.shake = Math.max(g.shake, 11 + qk * 16);
+        if (Math.random() < dt * 42) {
           g.particles.push({
-            x: pose.x - pose.dir * (30 + Math.random() * 34),
-            y: pose.y + (Math.random() - 0.5) * 28,
-            vx: -pose.dir * (80 + Math.random() * 90),
-            vy: (Math.random() - 0.5) * 50,
+            x: cs.keep.x - 30 + Math.random() * (KEEP_W + 60),
+            y: cs.baseY - 2,
+            vx: (Math.random() - 0.5) * 90,
+            vy: -35 - Math.random() * 75,
             life: 0,
-            maxLife: 0.45 + Math.random() * 0.3,
-            size: 3 + Math.random() * 3.5,
-            color: k === 0 ? "#FFF0A8" : k === 1 ? "#FFA43B" : "#FF5A24",
-            kind: "ember",
+            maxLife: 0.65 + Math.random() * 0.45,
+            size: 7 + Math.random() * 9,
+            color: "rgba(135,124,112,0.52)",
+            kind: "smoke",
             rot: 0,
             vr: 0,
-            grav: -15,
+            grav: 45,
           });
         }
       }
+    }
 
-      // Stage 2: 2.0s jaw charge-up with escalating tremor.
-      if (ft >= 0.75 && ft < 2.75) {
-        if (!fin.chargeSfx) {
-          fin.chargeSfx = true;
-          play("dragon_charge", 0.95);
+    if (ft >= 0) {
+      const pose = finaleDragonPose(fin);
+      const mouthX = pose.x + pose.dir * 74;
+      const mouthY = pose.y - 11;
+
+      // Instant dramatic whip-cut to map center where the charging dragon is already blasting toward the castle!
+      if (!fin.cameraCut) {
+        fin.cameraCut = true;
+        g.cam = clampCam(pose.x + pose.dir * 90 - viewWidth() / 2);
+        fin.zoom = 1.12;
+      }
+
+      // Stage 1 (ft 0.00..2.05s): Rapid valley flight + howling wind + jaw fire charging simultaneously!
+      if (!fin.swoopSfx) {
+        fin.swoopSfx = true;
+        play("dragon_swoop_roar", 1.0);
+        play("dragon_wind_rush", 1.0);
+      }
+      if (!fin.chargeSfx) {
+        fin.chargeSfx = true;
+        play("dragon_charge", 1.0);
+      }
+
+      // Smooth dynamic camera zoom: punches in tight as the dragon charges & obliterates, pulls back on the explosion!
+      const targetZoom =
+        ft < 1.75
+          ? 1.12 + (ft / 1.75) * 0.1
+          : ft < 2.05
+            ? 1.22 + ((ft - 1.75) / 0.3) * 0.05
+            : ft < 3.65
+              ? 1.27
+              : 1.06;
+      fin.zoom += (targetZoom - fin.zoom) * Math.min(1, dt * (ft >= 3.65 ? 6.5 : 4.2));
+
+      if (ft < 2.05) {
+        const ck = ft / 2.05;
+        g.shake = Math.max(g.shake, 7 + ck * 11);
+        // High-speed wind & molten comet trail ripping behind the charging dragon.
+        if (ft < 1.75) {
+          for (let k = 0; k < 4; k++) {
+            g.particles.push({
+              x: pose.x - pose.dir * (28 + Math.random() * 44),
+              y: pose.y + (Math.random() - 0.5) * 40,
+              vx: -pose.dir * (240 + Math.random() * 220),
+              vy: (Math.random() - 0.5) * 65,
+              life: 0,
+              maxLife: 0.35 + Math.random() * 0.28,
+              size: k === 3 ? 8 + Math.random() * 8 : 3 + Math.random() * 3.5,
+              color: k === 3 ? "rgba(215,232,255,0.34)" : k === 0 ? "#FFF0A8" : k === 1 ? "#FFA43B" : "#FF5A24",
+              kind: k === 3 ? "smoke" : "ember",
+              rot: 0,
+              vr: 0,
+              grav: -10,
+            });
+          }
         }
-        const ck = (ft - 0.75) / 2.0;
-        g.shake = Math.max(g.shake, 1.4 + ck * 4.5);
-        if (Math.random() < dt * (20 + ck * 28)) {
+        // Inward-pulling fire plasma sparks sucked into the dragon's jaw while flying & hovering!
+        if (Math.random() < dt * (26 + ck * 34)) {
           const ang = Math.random() * Math.PI * 2;
-          const dist = 65 + Math.random() * 85;
+          const dist = 65 + Math.random() * 95;
           const sx = mouthX + Math.cos(ang) * dist;
           const sy = mouthY + Math.sin(ang) * dist;
-          const sp = 140 + ck * 150;
+          const sp = 180 + ck * 180;
           g.particles.push({
             x: sx,
             y: sy,
             vx: ((mouthX - sx) / dist) * sp,
             vy: ((mouthY - sy) / dist) * sp,
             life: 0,
-            maxLife: Math.min(0.45, dist / sp),
-            size: 2 + Math.random() * 2.5,
+            maxLife: Math.min(0.4, dist / sp),
+            size: 2.2 + Math.random() * 2.8,
             color: Math.random() < 0.35 ? "#FFF6C4" : Math.random() < 0.7 ? "#FFB845" : "#FF6326",
             kind: "spark",
             rot: 0,
@@ -1220,41 +1299,45 @@ export function createArenaRenderer(
         }
       }
 
-      // Stage 3: 1.5s roaring firebreath beam + hailing meteors across both towers & keep.
-      if (ft >= 2.75 && ft < 4.25) {
+      // Stage 2 (ft 2.05..3.65s): 1.6s colossal roaring demolition firebreath + hailing meteors + tower cracking!
+      if (ft >= 2.05 && ft < 3.65) {
         if (!fin.breathSfx) {
           fin.breathSfx = true;
           play("dragon_firebreath", 1.0);
         }
-        const bk = (ft - 2.75) / 1.5;
-        g.shake = Math.max(g.shake, 8 + bk * 8);
+        if (ft >= 2.85 && !fin.crackSfx) {
+          fin.crackSfx = true;
+          play("tower_crack", 1.0);
+        }
+        const bk = (ft - 2.05) / 1.6;
+        g.shake = Math.max(g.shake, 13 + bk * 12);
         fin.meteorTimer -= dt;
         if (fin.meteorTimer <= 0) {
-          fin.meteorTimer = 0.11;
-          const tx = cs.keep.x + 14 + Math.random() * (KEEP_W - 28);
-          const ty = cs.baseY - 25 - Math.random() * 90;
-          const flightDur = 0.24 + Math.random() * 0.12;
+          fin.meteorTimer = 0.085;
+          const tx = cs.keep.x + 12 + Math.random() * (KEEP_W - 24);
+          const ty = cs.baseY - 22 - Math.random() * 96;
+          const flightDur = 0.2 + Math.random() * 0.1;
           fin.meteors.push({
             x: mouthX,
             y: mouthY,
             vx: (tx - mouthX) / flightDur,
             vy: (ty - mouthY) / flightDur,
-            r: 8 + Math.random() * 7,
+            r: 9 + Math.random() * 8,
             age: 0,
             targetY: ty,
             hit: false,
           });
         }
-        // Continuous molten sparks spraying off the castle battlements under the beam.
-        if (Math.random() < dt * 55) {
+        // Continuous molten sparks spraying violently off the castle battlements under the beam.
+        if (Math.random() < dt * 70) {
           g.particles.push({
-            x: cx + (Math.random() - 0.5) * KEEP_W * 0.85,
+            x: cx + (Math.random() - 0.5) * KEEP_W * 0.9,
             y: cs.battlement.y + Math.random() * 35,
-            vx: (Math.random() - 0.5) * 260,
-            vy: -90 - Math.random() * 190,
+            vx: (Math.random() - 0.5) * 320,
+            vy: -110 - Math.random() * 220,
             life: 0,
-            maxLife: 0.4 + Math.random() * 0.4,
-            size: 2.2 + Math.random() * 3,
+            maxLife: 0.42 + Math.random() * 0.42,
+            size: 2.4 + Math.random() * 3.4,
             color: Math.random() < 0.4 ? "#FFF3AD" : Math.random() < 0.75 ? "#FF9E38" : "#FF481F",
             kind: "ember",
             rot: 0,
@@ -1264,14 +1347,14 @@ export function createArenaRenderer(
         }
       }
 
-      // Stage 4: Massive castle explosion & collapse!
-      if (ft >= 4.25 && !fin.exploded) {
+      // Stage 3 (ft >= 3.65s): Massive castle obliteration & collapse!
+      if (ft >= 3.65 && !fin.exploded) {
         fin.exploded = true;
         spawnCastleExplosion(fin);
       }
 
-      // Hand off to the Victory modal ~0.8s after the kaboom so the ruins & flying debris shine first.
-      if (ft >= 5.05 && !fin.notified) {
+      // Hand off to the Victory modal ~1.0s after the kaboom so the flying pieces & blazing ruins shine!
+      if (ft >= 4.65 && !fin.notified) {
         fin.notified = true;
         notifyVictoryFinaleReady();
       }
@@ -1431,7 +1514,8 @@ export function createArenaRenderer(
         : w.kind === "lightning_storm" ? "lightning"
         : "none";
       // Mist only ever changes through its announcement; a reconnecting client simply shows the current state.
-      if (!canAnnounce) for (const t of ["A", "B"] as const) g.mistShown[t] = s.arcaneMist[t].activeTurnsLeft > 0;
+      // Never snap mist during the KO finale so it smoothly animates/billows out instead of popping off.
+      if (!canAnnounce && !g.finale) for (const t of ["A", "B"] as const) g.mistShown[t] = s.arcaneMist[t].activeTurnsLeft > 0;
     }
     g.hazards = { vortex: g.worldEvent === "tornado", skyDragon: g.worldEvent === "dragon" && !g.retaliation };
     if (s.phase === "playing") g.synced = true;
@@ -1666,7 +1750,14 @@ export function createArenaRenderer(
       const vhp = visualHp(team);
       if (vhp <= 0) g.fx[team].rubbleT += dt;
       const stage = damageStage(vhp);
-      if (stage === "burning" || stage === "rubble") {
+      if (stage === "smoking") {
+        const c = g.world.castles[team];
+        if (Math.random() < dt * 11) {
+          const px = c.keep.x + 14 + Math.random() * (KEEP_W - 28);
+          const py = c.baseY - 35 - Math.random() * (TOWER_H - 35);
+          g.particles.push({ x: px, y: py, vx: (Math.random() - 0.5) * 14, vy: -24 - Math.random() * 24, life: 0, maxLife: 1.6 + Math.random() * 0.9, size: 8 + Math.random() * 8, color: "rgba(92,88,84,0.42)", kind: "smoke", rot: 0, vr: 0, grav: -7 });
+        }
+      } else if (stage === "burning" || stage === "rubble") {
         const c = g.world.castles[team];
         if (Math.random() < dt * 26) {
           const px = c.keep.x + 10 + Math.random() * (KEEP_W - 20);
@@ -1718,9 +1809,18 @@ export function createArenaRenderer(
         g.cam += (target - g.cam) * Math.min(1, dt * 4);
       }
     } else if (g.finale) {
-      const cs = g.world.castles[g.finale.loser];
-      const target = clampCam(cs.keep.x + KEEP_W / 2 - viewWidth() / 2);
-      g.cam += (target - g.cam) * Math.min(1, dt * 3.4);
+      const fin = g.finale;
+      const ft = fin.t - fin.stage0Dur;
+      const cs = g.world.castles[fin.loser];
+      if (ft >= 0 && ft < 1.75) {
+        // Track the rapidly charging dragon across the valley straight toward the doomed castle!
+        const pose = finaleDragonPose(fin);
+        const target = clampCam(pose.x + pose.dir * 130 - viewWidth() / 2);
+        g.cam += (target - g.cam) * Math.min(1, dt * 8.5);
+      } else {
+        const target = clampCam(cs.keep.x + KEEP_W / 2 - viewWidth() / 2);
+        g.cam += (target - g.cam) * Math.min(1, dt * (ft < 0 ? 4.5 : 6.0));
+      }
     } else if (g.showcase) {
       const target = clampCam(WORLD_WIDTH / 2 - viewWidth() / 2);
       g.cam += (target - g.cam) * Math.min(1, dt * 5.5);
@@ -1822,9 +1922,17 @@ export function createArenaRenderer(
     c.save();
     const sx = g.shake > 0 ? (Math.random() - 0.5) * g.shake : 0;
     const sy = g.shake > 0 ? (Math.random() - 0.5) * g.shake : 0;
-    c.translate(sx, sy);
-    c.scale(scale, scale);
-    c.translate(-g.cam, 0);
+    const zoom = g.finale ? g.finale.zoom : 1;
+    if (zoom > 1.001) {
+      const vwRaw = w / scale;
+      c.translate(w / 2 + sx, h * 0.46 + sy);
+      c.scale(scale * zoom, scale * zoom);
+      c.translate(-(g.cam + vwRaw / 2), -WORLD_HEIGHT * 0.46);
+    } else {
+      c.translate(sx, sy);
+      c.scale(scale, scale);
+      c.translate(-g.cam, 0);
+    }
     if (hillsCache) {
       const ww = WORLD_WIDTH + WORLD_PAD * 2;
       c.save();
@@ -3549,7 +3657,10 @@ export function createArenaRenderer(
     for (const t of ["A", "B"] as const) {
       if (!g.mistShown[t]) continue;
       // Billows IN from the castle's outer edge on arrival, drifts back out and dissolves on departure.
-      const vis = effectVis("mist", t);
+      // On KO game-over, smoothly animate/billow the mist out over 0.45s with no announcement before the earthquake + dragon attack!
+      const koU = g.finale ? Math.min(1, Math.max(0, g.finale.t / 0.45)) : 0;
+      const koFade = g.finale ? 1 - koU * koU * (3 - 2 * koU) : 1;
+      const vis = effectVis("mist", t) * koFade;
       if (vis <= 0.001) continue;
       const dense = view !== t;
       const bank = getFogBank(t, dense);
@@ -3885,22 +3996,56 @@ export function createArenaRenderer(
 
     const cs = g.world.castles[fin.loser];
     const cx = cs.keep.x + KEEP_W / 2;
-    const mouthX = pose.x + pose.dir * 66;
-    const mouthY = pose.y - 10;
+    const mouthX = pose.x + pose.dir * 74;
+    const mouthY = pose.y - 11;
 
-    // 1. Stage 3: Massive roaring molten firebreath cone blasting straight down onto the castle!
-    if (ft >= 2.75 && ft < 4.35) {
-      const bk = Math.min(1, (ft - 2.75) / 0.16);
-      const fadeOut = ft > 4.2 ? Math.max(0, 1 - (ft - 4.2) / 0.15) : 1;
+    // 0. High-speed rushing wind streaks & shockwave rings while the dragon charges across the valley!
+    if (ft >= 0 && ft < 1.85) {
+      const wk = Math.min(1, ft / 0.18) * (ft > 1.55 ? Math.max(0, 1 - (ft - 1.55) / 0.3) : 1);
+      c.save();
+      c.globalCompositeOperation = "lighter";
+      c.lineCap = "round";
+      for (let i = 0; i < 16; i++) {
+        const ph = (g.time * (2.6 + (i % 4) * 0.5) + i * 0.23) % 1;
+        const rx = pose.x + pose.dir * (110 - ph * 520);
+        const ry = pose.y + ((i % 9) - 4) * 26 + Math.sin(i * 3.1 + g.time * 8) * 8;
+        const len = 64 + (i % 5) * 32;
+        const alpha = Math.sin(ph * Math.PI) * 0.42 * wk;
+        c.strokeStyle = i % 4 === 0 ? "rgba(255,224,148," + alpha.toFixed(3) + ")" : "rgba(210,235,255," + alpha.toFixed(3) + ")";
+        c.lineWidth = i % 3 === 0 ? 3.2 : 1.8;
+        c.beginPath();
+        c.moveTo(rx, ry);
+        c.lineTo(rx - pose.dir * len, ry);
+        c.stroke();
+      }
+      // Expanding aerodynamic pressure rings peeling off the dragon's chest.
+      for (let r = 0; r < 2; r++) {
+        const rp = (g.time * 2.8 + r * 0.5) % 1;
+        const rx = pose.x + pose.dir * (38 - rp * 110);
+        const radY = 26 + rp * 54;
+        const radX = 10 + rp * 18;
+        c.strokeStyle = "rgba(230,242,255," + ((1 - rp) * 0.35 * wk).toFixed(3) + ")";
+        c.lineWidth = 2.4 * (1 - rp) + 0.6;
+        c.beginPath();
+        c.ellipse(rx, pose.y, radX, radY, 0, 0, Math.PI * 2);
+        c.stroke();
+      }
+      c.restore();
+    }
+
+    // 1. Stage 2: Colossal roaring molten firebreath cone blasting straight down onto the castle!
+    if (ft >= 2.05 && ft < 3.78) {
+      const bk = Math.min(1, (ft - 2.05) / 0.14);
+      const fadeOut = ft > 3.6 ? Math.max(0, 1 - (ft - 3.6) / 0.18) : 1;
       const a = bk * fadeOut;
-      const targetX = cx + Math.sin(g.time * 16) * 18;
-      const targetY = cs.baseY - 26;
+      const targetX = cx + Math.sin(g.time * 18) * 22;
+      const targetY = cs.baseY - 22;
       const dx = targetX - mouthX;
       const dy = targetY - mouthY;
       const len = Math.hypot(dx, dy) || 1;
       const px = -dy / len;
       const py = dx / len;
-      const flick = 1 + Math.sin(g.time * 38) * 0.1 + Math.sin(g.time * 61) * 0.06;
+      const flick = 1 + Math.sin(g.time * 42) * 0.11 + Math.sin(g.time * 67) * 0.07;
 
       c.save();
       c.globalCompositeOperation = "lighter";
@@ -3921,13 +4066,13 @@ export function createArenaRenderer(
         c.closePath();
         c.fill();
       };
-      drawCone(18, 128, "rgba(255,140,30,0.75)", "rgba(245,62,18,0.68)", "rgba(220,36,12,0.18)");
-      drawCone(11, 78, "rgba(255,220,90,0.92)", "rgba(255,126,28,0.88)", "rgba(255,70,18,0.42)");
-      drawCone(5, 34, "rgba(255,255,235,0.98)", "rgba(255,240,155,0.92)", "rgba(255,190,75,0.55)");
+      drawCone(22, 152, "rgba(255,140,30,0.8)", "rgba(245,62,18,0.74)", "rgba(220,36,12,0.22)");
+      drawCone(13, 94, "rgba(255,220,90,0.95)", "rgba(255,126,28,0.9)", "rgba(255,70,18,0.46)");
+      drawCone(6, 42, "rgba(255,255,235,0.99)", "rgba(255,240,155,0.94)", "rgba(255,190,75,0.6)");
 
       // Molten inferno impact glow bathing the castle walls & towers.
-      softGlow(c, cx, cs.keep.y + 30, 170 * flick, "255,105,28", 0.72 * a);
-      softGlow(c, cx, cs.battlement.y + 10, 105 * flick, "255,225,115", 0.65 * a);
+      softGlow(c, cx, cs.keep.y + 30, 195 * flick, "255,105,28", 0.78 * a);
+      softGlow(c, cx, cs.battlement.y + 10, 125 * flick, "255,225,115", 0.72 * a);
       c.restore();
     }
 
@@ -3938,51 +4083,51 @@ export function createArenaRenderer(
       }
     }
 
-    // 3. Giant glowing Victory Dragon (~1.95× scale).
+    // 3. Giant glowing Victory Dragon (~2.2× scale for commanding presence!).
     c.save();
     c.globalAlpha = pose.alpha;
     c.globalCompositeOperation = "lighter";
-    const auraR = ft >= 2.75 && ft < 4.25 ? 165 : 130;
-    softGlow(c, pose.x, pose.y, auraR, "255,130,40", 0.44);
-    softGlow(c, pose.x, pose.y, auraR * 0.55, "255,220,120", 0.34);
+    const auraR = ft >= 2.05 && ft < 3.65 ? 195 : 150;
+    softGlow(c, pose.x, pose.y, auraR, "255,130,40", 0.48);
+    softGlow(c, pose.x, pose.y, auraR * 0.55, "255,220,120", 0.38);
     c.restore();
 
     c.save();
     c.globalAlpha = pose.alpha;
     c.translate(pose.x, pose.y);
     c.rotate(pose.tilt);
-    c.scale(1.95, 1.95);
-    drawDragon(c, 0, 0, g.time * (ft >= 0.75 && ft < 4.25 ? 2.15 : 1.55), pose.dir);
+    c.scale(2.2, 2.2);
+    drawDragon(c, 0, 0, g.time * (ft < 1.75 ? 2.45 : ft < 3.65 ? 2.15 : 1.65), pose.dir);
     c.restore();
 
-    // 4. Stage 2 & 3 jaw plasma core + 24 inward-pulling glowing plasma orbs/streaks!
-    if (ft >= 0.75 && ft < 4.3) {
-      const charging = ft < 2.75;
-      const ck = charging ? (ft - 0.75) / 2.0 : 1;
-      const pulse = 0.88 + 0.12 * Math.sin(g.time * 28);
+    // 4. Jaw fire plasma core charging continuously DURING flight (ft 0..2.05s) and blazing through firebreath (ft 2.05..3.7s)!
+    if (ft >= 0 && ft < 3.72) {
+      const charging = ft < 2.05;
+      const ck = charging ? ft / 2.05 : 1;
+      const pulse = 0.86 + 0.14 * Math.sin(g.time * (24 + ck * 14));
       c.save();
       c.globalCompositeOperation = "lighter";
-      const coreR = (10 + ck * 26) * pulse;
-      softGlow(c, mouthX, mouthY, coreR * 2.5, "255,110,25", 0.75);
-      softGlow(c, mouthX, mouthY, coreR * 1.45, "255,225,110", 0.9);
-      c.fillStyle = "rgba(255,254,232,0.96)";
+      const coreR = (8 + ck * 34) * pulse;
+      softGlow(c, mouthX, mouthY, coreR * 2.6, "255,110,25", 0.78);
+      softGlow(c, mouthX, mouthY, coreR * 1.5, "255,225,110", 0.92);
+      c.fillStyle = "rgba(255,254,232,0.98)";
       c.beginPath();
-      c.arc(mouthX, mouthY, coreR * 0.46, 0, Math.PI * 2);
+      c.arc(mouthX, mouthY, coreR * 0.48, 0, Math.PI * 2);
       c.fill();
 
       if (charging) {
-        for (let i = 0; i < 24; i++) {
-          const ph = (g.time * (0.9 + (i % 5) * 0.16) + i * 0.17) % 1;
+        for (let i = 0; i < 28; i++) {
+          const ph = (g.time * (1.0 + (i % 5) * 0.18) + i * 0.17) % 1;
           const inv = 1 - ph;
-          const ang = i * 2.39996 + g.time * (1.5 + ck * 2.4);
-          const dist = inv * inv * (145 * (0.45 + 0.55 * ck));
+          const ang = i * 2.39996 + g.time * (1.8 + ck * 2.8);
+          const dist = inv * inv * (165 * (0.4 + 0.6 * ck));
           const ox = mouthX + Math.cos(ang) * dist;
           const oy = mouthY + Math.sin(ang) * dist;
-          const tx = mouthX + Math.cos(ang - 0.14) * Math.min(160, dist + 24 * inv);
-          const ty = mouthY + Math.sin(ang - 0.14) * Math.min(160, dist + 24 * inv);
+          const tx = mouthX + Math.cos(ang - 0.15) * Math.min(180, dist + 28 * inv);
+          const ty = mouthY + Math.sin(ang - 0.15) * Math.min(180, dist + 28 * inv);
           const a = Math.sin(ph * Math.PI) * (0.55 + 0.45 * ck);
           c.strokeStyle = i % 3 === 0 ? "rgba(255,250,190," + a.toFixed(3) + ")" : i % 3 === 1 ? "rgba(255,180,55," + a.toFixed(3) + ")" : "rgba(255,95,28," + a.toFixed(3) + ")";
-          c.lineWidth = (1.5 + ck * 2.2) * inv + 0.8;
+          c.lineWidth = (1.6 + ck * 2.4) * inv + 0.8;
           c.lineCap = "round";
           c.beginPath();
           c.moveTo(tx, ty);
@@ -4021,12 +4166,14 @@ export function createArenaRenderer(
 
     const wallTile = (col: number, row: number, salt: number): number => {
       const r = hash01(col * 31 + row * 17 + salt + (team === "A" ? 1 : 99) + g.seed);
-      if (stage === "cracked" && r < 0.22) return SPR.chipped;
+      if (stage === "cracked" && r < 0.16) return SPR.chipped;
+      if (stage === "smoking" && r < 0.36) return SPR.chipped;
       if (stage === "burning") return r < 0.2 ? SPR.hole : r < 0.55 ? SPR.chipped : SPR.stone;
       return SPR.stone;
     };
     const battlementTile = (col: number): number => {
       if (stage === "cracked" && fx.notches.includes(col)) return SPR.battlementDamaged;
+      if (stage === "smoking") return fx.notches.includes(col) || hash01(col * 11 + g.seed) < 0.35 ? SPR.battlementDamaged : SPR.battlement;
       if (stage === "burning") return fx.notches.includes(col) || hash01(col * 7 + g.seed) < 0.4 ? SPR.battlementBroken : SPR.battlementDamaged;
       return SPR.battlement;
     };
@@ -4170,11 +4317,15 @@ export function createArenaRenderer(
     const fx = g.fx[team];
     const x0 = cs.keep.x;
     const top = cs.battlement.y;
+    const towerTop = towerRoofY(cs);
     const base = cs.keep.y + KEEP_H;
     const dmg = 1 - hp / CASTLE_MAX_HP;
     c.save();
+    // Clip to the exact stonework silhouette (both tall towers + center keep) so cracks climb up the towers too!
     c.beginPath();
-    c.rect(x0, top, KEEP_W, KEEP_H + BATTLEMENT_H);
+    c.rect(cs.backTowerX, towerTop, TOWER_W, base - towerTop);
+    c.rect(cs.frontTowerX, towerTop, TOWER_W, base - towerTop);
+    c.rect(cs.centerX, top, CENTER_W, base - top);
     c.clip();
     // scorch marks
     for (const s of fx.scorch) {
@@ -4187,36 +4338,48 @@ export function createArenaRenderer(
       c.arc(s.x, s.y, s.r, 0, Math.PI * 2);
       c.fill();
     }
-    // bold jagged cracks
-    const crackCount = stage === "rubble" ? 0 : Math.min(9, Math.ceil(fx.cracks) + (stage === "burning" ? 2 : 0));
+    // Progressive jagged stone cracks: 75% (cracked) -> light cracks, 50% (smoking) -> deeper/more cracks, 25% (burning) -> heavy cracks.
+    const crackCount =
+      stage === "rubble"
+        ? 0
+        : stage === "cracked"
+          ? Math.max(3, Math.min(5, Math.ceil(fx.cracks) + 2))
+          : stage === "smoking"
+            ? Math.max(6, Math.min(9, Math.ceil(fx.cracks) + 4))
+            : Math.max(9, Math.min(12, Math.ceil(fx.cracks) + 6));
     c.lineCap = "round";
     c.lineJoin = "round";
     for (let i = 0; i < crackCount; i++) {
       const seedN = i * 97 + g.seed + (team === "A" ? 0 : 500);
-      let x = x0 + 12 + hash01(seedN) * (KEEP_W - 24);
-      let y = top + 10 + hash01(seedN + 1) * 30;
+      // Place cracks across the tall back tower, tall front tower, and center keep.
+      const zone = i % 3;
+      const rx = zone === 0 ? cs.backTowerX : zone === 1 ? cs.frontTowerX : cs.centerX;
+      const rw = zone === 2 ? CENTER_W : TOWER_W;
+      const rTop = zone === 2 ? top + 12 : towerTop + 26;
+      let x = rx + 10 + hash01(seedN) * (rw - 20);
+      let y = rTop + hash01(seedN + 1) * (zone === 2 ? 36 : 86);
       const pts: Point[] = [{ x, y }];
-      const segs = 4 + Math.floor(hash01(seedN + 2) * 3);
+      const segs = (stage === "cracked" ? 3 : 4) + Math.floor(hash01(seedN + 2) * 3);
       const lean = hash01(seedN + 3) < 0.5 ? -1 : 1;
       for (let k = 0; k < segs; k++) {
-        x += lean * (k % 2 === 0 ? 1 : -0.6) * (7 + hash01(seedN + 10 + k) * 9);
+        x += lean * (k % 2 === 0 ? 1 : -0.6) * (6 + hash01(seedN + 10 + k) * 9);
         y += 9 + hash01(seedN + 20 + k) * 11;
         pts.push({ x, y });
       }
-      c.strokeStyle = "rgba(245,245,240,0.55)";
-      c.lineWidth = 5;
+      c.strokeStyle = "rgba(245,245,240,0.52)";
+      c.lineWidth = stage === "cracked" ? 3.8 : 4.8;
       c.beginPath();
-      pts.forEach((p, k) => (k === 0 ? c.moveTo(p.x + 1.5, p.y) : c.lineTo(p.x + 1.5, p.y)));
+      pts.forEach((p, k) => (k === 0 ? c.moveTo(p.x + 1.4, p.y) : c.lineTo(p.x + 1.4, p.y)));
       c.stroke();
       c.strokeStyle = "#2B2320";
-      c.lineWidth = 2.2 + dmg * 1.2;
+      c.lineWidth = (stage === "cracked" ? 1.8 : 2.2) + dmg * 1.3;
       c.beginPath();
       pts.forEach((p, k) => (k === 0 ? c.moveTo(p.x, p.y) : c.lineTo(p.x, p.y)));
       c.stroke();
-      // branch
+      // branch fissure
       const b = pts[Math.min(2, pts.length - 1)] ?? pts[0];
       if (b) {
-        c.lineWidth = 1.8;
+        c.lineWidth = stage === "cracked" ? 1.4 : 1.9;
         c.beginPath();
         c.moveTo(b.x, b.y);
         c.lineTo(b.x + (hash01(seedN + 40) - 0.5) * 26, b.y + 8 + hash01(seedN + 41) * 10);

@@ -40,7 +40,7 @@ export function clampCastleMaxHp(hp: number): number {
 export const TeamIdSchema = z.enum(["A", "B"]);
 export const WeaponIdSchema = z.enum(WEAPON_IDS);
 export const RoomPhaseSchema = z.enum(["lobby", "playing", "finished"]);
-export const DamageStageSchema = z.enum(["intact", "cracked", "burning", "rubble"]);
+export const DamageStageSchema = z.enum(["intact", "cracked", "smoking", "burning", "rubble"]);
 export const CastlePartSchema = z.enum(["tower", "roof", "core"]);
 
 /** Room ids are short URL-safe slugs (also the Durable Object name). "lobby" is reserved for the global LobbyRoom. */

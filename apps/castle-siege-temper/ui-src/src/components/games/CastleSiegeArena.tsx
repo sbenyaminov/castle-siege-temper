@@ -381,7 +381,7 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
     if (!hasState || !root) return;
     const onTouchMove = (e: TouchEvent): void => {
       const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest('[data-guide-scroll="true"]')) return;
+      if (target?.closest('button, [role="tab"], [role="button"], a, input, [data-guide-scroll="true"]')) return;
       if (e.cancelable) e.preventDefault();
     };
     const onGestureStart = (e: Event): void => {
@@ -662,7 +662,14 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
       >
         <div className="flex min-w-0 items-center gap-1.5">
           {onLeave ? (
-            <button type="button" onClick={onLeave} aria-label="Leave match" className="pointer-events-auto grid h-7 w-7 shrink-0 place-items-center rounded-full transition-transform duration-300 active:scale-90" style={glass}>
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={onLeave}
+              aria-label="Leave match"
+              className="pointer-events-auto relative grid h-8 w-8 shrink-0 place-items-center rounded-full transition-transform duration-300 active:scale-90 before:absolute before:-inset-1.5 before:content-['']"
+              style={{ ...glass, touchAction: "manipulation" }}
+            >
               <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
                 <path d="M12.5 4.5 7 10l5.5 5.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
@@ -691,56 +698,68 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
         </div>
 
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={() => {
               setGuideTab("effects");
               setGuideOpen((o) => !o);
             }}
             aria-label={pillCopy ? "Active effect: " + pillCopy.name + ", " + pillCopy.tag + ". Open the player guide" : "Player guide"}
             aria-expanded={guideOpen}
-            className="cs-info-pill pointer-events-auto inline-flex h-7 max-w-[62vw] items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-full px-2 text-[12px] font-bold tabular-nums active:scale-95"
+            className="cs-info-pill pointer-events-auto relative inline-flex h-8 min-w-[36px] max-w-[62vw] items-center justify-center rounded-full px-2.5 text-[12px] font-bold tabular-nums active:scale-95 before:absolute before:-inset-1.5 before:content-['']"
             style={
               pillCopy
-                ? { ...glass, background: "linear-gradient(180deg, rgba(242,179,61,0.34), rgba(242,179,61,0.2))", border: "1px solid rgba(255,204,92,0.95)", color: "#FFF4D6", boxShadow: "0 0 16px rgba(242,179,61,0.35)" }
-                : glass
+                ? { ...glass, touchAction: "manipulation", background: "linear-gradient(180deg, rgba(242,179,61,0.34), rgba(242,179,61,0.2))", border: "1px solid rgba(255,204,92,0.95)", color: "#FFF4D6", boxShadow: "0 0 16px rgba(242,179,61,0.35)" }
+                : { ...glass, touchAction: "manipulation" }
             }
           >
-            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true" className="shrink-0">
-              <circle cx="10" cy="10" r="8.2" stroke="currentColor" strokeWidth="1.6" />
-              <path d="M10 9 V14.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-              <circle cx="10" cy="6.2" r="1.1" fill="currentColor" />
-            </svg>
-            {windOn ? (
-              <span className="inline-flex shrink-0 items-center gap-1" aria-label={"Wind " + windText}>
-                <WindVector deg={windDeg} />
-                <span className="tabular-nums">{windMph}</span>
-              </span>
-            ) : null}
-            {windOn && pillCopy ? <span className="opacity-50">·</span> : null}
-            {pillKind && pillCopy ? (
-              <span key={pillKind} className="cs-chip-in inline-flex min-w-0 items-center gap-1">
-                <EffectIcon kind={pillKind} size={15} />
-                <span className="truncate">{pillCopy.name}</span>
-                <span className="hidden opacity-60 min-[420px]:inline">·</span>
-                <span className="hidden font-semibold opacity-90 min-[420px]:inline">{pillCopy.tag}</span>
-                {globalFx && mists.length > 0 ? <span className="font-semibold opacity-90">+ Mist</span> : null}
-              </span>
-            ) : null}
+            <span className="inline-flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap">
+              <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true" className="shrink-0">
+                <circle cx="10" cy="10" r="8.2" stroke="currentColor" strokeWidth="1.6" />
+                <path d="M10 9 V14.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                <circle cx="10" cy="6.2" r="1.1" fill="currentColor" />
+              </svg>
+              {windOn ? (
+                <span className="inline-flex shrink-0 items-center gap-1" aria-label={"Wind " + windText}>
+                  <WindVector deg={windDeg} />
+                  <span className="tabular-nums">{windMph}</span>
+                </span>
+              ) : null}
+              {windOn && pillCopy ? <span className="opacity-50">·</span> : null}
+              {pillKind && pillCopy ? (
+                <span key={pillKind} className="cs-chip-in inline-flex min-w-0 items-center gap-1">
+                  <EffectIcon kind={pillKind} size={15} />
+                  <span className="truncate">{pillCopy.name}</span>
+                  <span className="hidden opacity-60 min-[420px]:inline">·</span>
+                  <span className="hidden font-semibold opacity-90 min-[420px]:inline">{pillCopy.tag}</span>
+                  {globalFx && mists.length > 0 ? <span className="font-semibold opacity-90">+ Mist</span> : null}
+                </span>
+              ) : null}
+            </span>
           </button>
-          <button type="button" onClick={() => gameAudio().toggleMuted()} aria-label={muted ? "Sound off" : "Sound on"} aria-pressed={!muted} className="pointer-events-auto grid h-7 w-7 place-items-center rounded-full transition-transform duration-300 active:scale-90" style={glass}>
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => gameAudio().toggleMuted()}
+            aria-label={muted ? "Sound off" : "Sound on"}
+            aria-pressed={!muted}
+            className="pointer-events-auto relative grid h-8 w-8 place-items-center rounded-full transition-transform duration-300 active:scale-90 before:absolute before:-inset-1.5 before:content-['']"
+            style={{ ...glass, touchAction: "manipulation" }}
+          >
             <SoundIcon muted={muted} size={15} />
           </button>
           {canFullscreen ? (
             <button
               type="button"
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={toggleFullscreen}
               aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
               aria-pressed={isFullscreen}
               title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-              className="pointer-events-auto grid h-7 w-7 place-items-center rounded-full transition-transform duration-300 active:scale-90"
-              style={glass}
+              className="pointer-events-auto relative grid h-8 w-8 place-items-center rounded-full transition-transform duration-300 active:scale-90 before:absolute before:-inset-1.5 before:content-['']"
+              style={{ ...glass, touchAction: "manipulation" }}
             >
               {isFullscreen ? (
                 <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -777,38 +796,54 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
 
       {/* Player guide */}
       {guideOpen ? (
-        <div
-          className="pop absolute z-30 flex w-[340px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[18px] text-[12px] leading-[1.4]"
-          style={{ ...glass, right: "max(10px, env(safe-area-inset-right))", top: "calc(max(8px, env(safe-area-inset-top)) + 36px)", maxHeight: vv ? `${Math.max(160, vv.height - 52)}px` : "calc(100dvh - 60px)", background: "rgba(18,20,40,0.84)", color: "#F4F1FF", boxShadow: "0 10px 34px rgba(0,0,0,0.3)" }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <div className="flex items-center justify-between px-3 pb-1.5 pt-2.5">
-            <span className="text-[13px] font-bold">Player Guide</span>
-            <button type="button" onClick={() => setGuideOpen(false)} aria-label="Close guide" className="grid h-6 w-6 place-items-center rounded-full bg-white/10 text-[12px]">
-              ✕
-            </button>
-          </div>
-          <div className="mx-3 mb-2 flex gap-0.5 rounded-full bg-white/10 p-0.5" role="tablist">
-            {(
-              [
-                ["effects", "Active Effects"],
-                ["weapons", "Weapons"],
-                ["damage", "Damage & Rules"],
-              ] as const
-            ).map(([id, label]) => (
+        <>
+          <div
+            className="fixed inset-0 z-20"
+            style={{ touchAction: "manipulation" }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              setGuideOpen(false);
+            }}
+            aria-hidden="true"
+          />
+          <div
+            className="pop absolute z-30 flex w-[340px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[18px] text-[12px] leading-[1.4]"
+            style={{ ...glass, right: "max(10px, env(safe-area-inset-right))", top: "calc(max(8px, env(safe-area-inset-top)) + 42px)", maxHeight: vv ? `${Math.max(160, vv.height - 58)}px` : "calc(100dvh - 64px)", background: "rgba(18,20,40,0.88)", color: "#F4F1FF", boxShadow: "0 10px 34px rgba(0,0,0,0.34)" }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-3 pb-1.5 pt-2.5">
+              <span className="text-[13px] font-bold">Player Guide</span>
               <button
-                key={id}
                 type="button"
-                role="tab"
-                aria-selected={guideTab === id}
-                onClick={() => setGuideTab(id)}
-                className="flex-1 whitespace-nowrap rounded-full px-1 py-1.5 text-[11px] transition-colors duration-300"
-                style={{ fontWeight: guideTab === id ? 800 : 600, background: guideTab === id ? "#FFFFFF" : "transparent", color: guideTab === id ? "#111114" : "rgba(244,241,255,0.72)", boxShadow: guideTab === id ? "0 1px 4px rgba(0,0,0,0.35)" : "none" }}
+                onClick={() => setGuideOpen(false)}
+                aria-label="Close guide"
+                className="grid h-8 w-8 place-items-center rounded-full bg-white/10 text-[13px] active:scale-90"
+                style={{ touchAction: "manipulation" }}
               >
-                {label}
+                ✕
               </button>
-            ))}
-          </div>
+            </div>
+            <div className="mx-3 mb-2 flex gap-0.5 rounded-full bg-white/10 p-0.5" role="tablist">
+              {(
+                [
+                  ["effects", "Active Effects"],
+                  ["weapons", "Weapons"],
+                  ["damage", "Damage & Rules"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={guideTab === id}
+                  onClick={() => setGuideTab(id)}
+                  className="flex-1 whitespace-nowrap rounded-full px-1 py-1.5 text-[11px] transition-colors duration-300"
+                  style={{ touchAction: "manipulation", fontWeight: guideTab === id ? 800 : 600, background: guideTab === id ? "#FFFFFF" : "transparent", color: guideTab === id ? "#111114" : "rgba(244,241,255,0.72)", boxShadow: guideTab === id ? "0 1px 4px rgba(0,0,0,0.35)" : "none" }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           <div data-guide-scroll="true" className="overflow-y-auto px-3 pb-3" style={{ touchAction: "pan-y", WebkitOverflowScrolling: "touch" }}>
             {guideTab === "effects" ? (
               <div>
@@ -878,7 +913,7 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
                     ["🏰 Sides (Towers)", "Glance (0.6×)"],
                     ["🏠 Top (Roofs)", "Normal (1.0×)"],
                     ["👑 Center Keep (Core)", "INSTANT KO!"],
-                    ["🌙 Moonshot", "+0.25× dmg/sec past 1.5s air time"],
+                    ["🌙 Moonshot", "1.5×–2.5× dmg on high-arc shots (3.5s+ air time)"],
                     ["✨ Crit / Burn", "25% bonus, stacks with zone"],
                     ["🪵 Barricade", "Blocks one shot, then breaks"],
                     ["💧 River", "Splash — miss"],
@@ -893,6 +928,7 @@ export function CastleSiegeArena({ view, now, onAim, onShoot, onLeave }: CastleS
             ) : null}
           </div>
         </div>
+        </>
       ) : null}
 
       {showTurnPill ? (
